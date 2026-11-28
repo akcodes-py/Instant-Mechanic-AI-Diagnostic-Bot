@@ -2,12 +2,43 @@
 
 **Delhi NCR car-care platform:** an AI diagnostic chatbot (chat → diagnosis → booking) extended with a real-time, Uber-style local mechanic supply-and-dispatch engine built on H3 hexagons, Kafka streaming, Redis locks and polyglot persistence.
 
+![FastAPI](https://img.shields.io/badge/backend-FastAPI-009485?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/frontend-React-61DAFB?logo=react&logoColor=black)
+![Kotlin](https://img.shields.io/badge/dispatch-Kotlin-A97BFF?logo=kotlin&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-136%20passed-4C1)
+![Bandit](https://img.shields.io/badge/Bandit-0%20High%2FMedium-4C1)
+![pip-audit](https://img.shields.io/badge/pip--audit-clean-4C1)
+![Trivy](https://img.shields.io/badge/Trivy-0%20CRITICAL%2FHIGH-4C1)
+
+> **Status:** implemented and locally verified — not deployed. No live URL, uptime or production smoke result is claimed.
+
 | | |
 |:--|:--|
-| **Status** | Production-grade implementation delivered across all four PDR phases; automated gates green. Deployment runbook included in [section 12](#12-deployment-runbook). Record live evidence after your deployment. |
+| **Delivery** | All four PDR phases implemented; automated gates green locally. Deployment runbook: [section 12](#12-deployment-runbook). |
 | **Coverage** | Delhi NCR (National Capital Region). Gurugram / Sector 75 is the simulator demo zone, not the boundary. |
-| **Automated gates** | 89 pytest passed (~82% coverage) · 16 JUnit 5 + MockK passed · frontend lint/typecheck/build clean · Compose config valid |
-| **Repository** | https://github.com/akcodes-py/Instant-Mechanic-AI-Diagnostic-Bot |
+| **Automated gates** | **136 pytest passed, 1 skipped (~85%)** · 16 JUnit 5 + MockK passed · frontend lint/typecheck/build clean · Compose config valid · Bandit / pip-audit / Trivy clean |
+| **Security** | Stateless controls, 4/4 Burp VAPT screenshots captured — see [Security & AI safety](#7-security--ai-safety) |
+| **Repository** | [akcodes-py/Instant-Mechanic-AI-Diagnostic-Bot](https://github.com/akcodes-py/Instant-Mechanic-AI-Diagnostic-Bot) |
+
+<details>
+<summary><b>Contents</b></summary>
+
+1. [Highlights](#1-highlights)
+2. [Architecture at a glance](#2-architecture-at-a-glance)
+3. [Repository layout](#3-repository-layout)
+4. [Core capabilities](#4-core-capabilities)
+5. [Quick start](#5-quick-start)
+6. [Configuration reference](#6-configuration-reference)
+7. [Security & AI safety](#7-security--ai-safety)
+8. [Data and concurrency model](#8-data-and-concurrency-model)
+9. [Testing strategy](#9-testing-strategy)
+10. [Verification gates](#10-verification-gates)
+11. [Known limitations](#11-known-limitations)
+12. [Deployment runbook](#12-deployment-runbook)
+13. [Project Design Record](#13-project-design-record-pdr--instant-mechanic-h3-local-mechanic-dispatch--fleet-system)
+14. [Documentation index](#14-documentation-index)
+
+</details>
 
 ---
 
@@ -181,12 +212,12 @@ All settings are typed in [`backend/app/config.py`](backend/app/config.py); the 
 
 ---
 
-## 7. AI, ML and safety
+## 7. Security & AI safety
 
-## Security controls (stateless by design)
+### Security controls (stateless by design)
 
-Full rationale, threat model and VAPT log: **`SECURITY_ASSESSMENT.md`**.
-ML limits and uncertainty behaviour: **`MODEL_CARD.md`**.
+Full rationale, threat model and VAPT log: **[SECURITY_ASSESSMENT.md](SECURITY_ASSESSMENT.md)**.
+ML limits and uncertainty behaviour: **[MODEL_CARD.md](MODEL_CARD.md)**.
 
 There are **no accounts, no JWTs and no encrypted-at-rest PII store**. Data is
 protected by not retaining it: PII is masked in memory before Groq, image
@@ -207,14 +238,18 @@ metadata is destroyed before inference, and only sanitized bytes are stored.
 a file. No `ENCRYPTION_KEY` or `JWT_SECRET_KEY` exists — there is no key to
 rotate because there is no stored PII.
 
-### Manual VAPT assets
+### VAPT evidence
 
-- `docs/instant_mechanic.postman_collection.json` — Postman v2.1, 5 folders /
-  14 requests (happy path, prompt injection, PII masking, malicious uploads, rate limits).
-- `docs/BURP_SUITE_CHECKLIST.md` — short Burp proxy guide with 4 screenshots in
-  `docs/security_evidence/`.
+| Check | Evidence | Observed result |
+|:--|:--|:--|
+| Prompt injection | [01-prompt-injection.png](docs/security_evidence/01-prompt-injection.png) | `200 OK`, `ai_used: false`, no system-prompt leak |
+| PII masking | [02-pii-masking.png](docs/security_evidence/02-pii-masking.png) | `200 OK`, phone / email / VIN never echoed |
+| Spoofed JPEG upload | [03-malicious-upload.png](docs/security_evidence/03-malicious-upload.png) | `400` — `"File content does not look like a valid image."` |
+| Rate-limit burst | [04-rate-limit-429.png](docs/security_evidence/04-rate-limit-429.png) | `429` + `Retry-After: 60` |
 
-## Test coverage
+Supporting artifacts: [Postman collection](docs/instant_mechanic.postman_collection.json) (v2.1, 5 folders / 14 requests; [run report](docs/security_evidence/postman_run_report.json) — 32 assertions, 0 failures), [Burp checklist](docs/BURP_SUITE_CHECKLIST.md), and the [raw CI security job log](docs/security_evidence/ci_security_job.log) (Bandit, pip-audit, Trivy all green).
+
+### Test coverage
 ```bash
 cd instant-mechanic
 python -m pytest -q
@@ -225,8 +260,11 @@ No live AI calls in tests — every provider interaction is patched. ML tests us
 Local benchmark / robustness scripts:
 ```bash
 python backend/scripts/eval_vision_robustness.py --out reports/vision_robustness.json
-python backend/scripts/eval_security_benchmark.py --pytest-count 119 --vision-report reports/vision_robustness.json
+python backend/scripts/eval_security_benchmark.py --pytest-count 136 --vision-report reports/vision_robustness.json
 ```
+
+### AI, ML and safety
+
 - **Deterministic first:** validation → relevance gate → rule-based follow-ups → rule-based diagnosis (battery, overheating, airbag, tyre, brakes, fuel, keys, noise).
 - **Groq only when useful:** vague-but-car-related messages and nuanced diagnosis; structured JSON is validated; rate limit → 503, timeout → 504, other failures fall back without leaking details. `GROQ_API_KEY` never reaches the frontend.
 - **Optional ML:** YOLO11n warning-light detection, DeBERTa-v3 symptom classifier, ONNX helpers, temperature scaling + conformal routing. All lazy, off by default, safe on any failure.
@@ -411,6 +449,8 @@ Automated gates: `python -m pytest -q` → 136 passed (~85% coverage); `cd dispa
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, data and dispatch topology
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — AWS deployment guide (not executed)
 - [`docs/CHECKLIST.md`](docs/CHECKLIST.md) — manual website and simulator audit
+- [`SECURITY_ASSESSMENT.md`](SECURITY_ASSESSMENT.md) — threat model, OWASP 2026 mappings, VAPT findings
+- [`docs/BURP_SUITE_CHECKLIST.md`](docs/BURP_SUITE_CHECKLIST.md) · [Postman collection](docs/instant_mechanic.postman_collection.json) — VAPT tooling and captured evidence
 - [`docs/adr/ADR-001-h3-dispatch-platform.md`](docs/adr/ADR-001-h3-dispatch-platform.md) — architecture decision record
 - [`contracts/`](contracts/) — event schemas, DB DDL, Redis keys, H3 rules
 - [`AGENTS.md`](AGENTS.md) — repository rules and source-of-truth notes
