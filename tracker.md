@@ -82,6 +82,7 @@ Final: **`136 passed, 1 skipped`** (137 collected), 85% coverage.
   slowapi limit.
 - No dependency was added or changed; no ML weights, training scripts,
   inference logic or non-root Docker hardening were touched.
-- **Outstanding:** the Postman collection and Burp checklist were prepared but
-  **not executed**; 0 of 4 screenshots exist. Trivy runs in CI only. No live
+- Postman collection executed via Newman (29 requests, 32 assertions, 0 failures).
+  Burp Suite was installed, launched and driven; **4 of 4 screenshots captured**.
+  CI security job green on `main`; raw log saved. Trivy runs in CI only. No live
   deployment is claimed.

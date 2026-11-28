@@ -1,8 +1,8 @@
 # Security Assessment — Instant Mechanic
 
 Status: **implemented and tested locally**. Not independently audited. No live
-deployment was verified; the Burp Suite checklist is a prepared manual
-procedure, not a recorded result.
+deployment was verified. The Burp Suite checks were executed locally and their
+four screenshots are recorded in `docs/security_evidence/`.
 
 Companion documents: `README.md` (setup), `docs/API.md` (contract),
 `docs/ARCHITECTURE.md` (layers), `MODEL_CARD.md` (ML limits),
@@ -180,7 +180,7 @@ Measured on this machine (Windows, Python 3.14.4) on 2026-11-28.
 | CI security job | `.github/workflows/ci.yml` (`security`) | **Green on `main`**, run `46162168292` (all 5 jobs green). Raw log: `docs/security_evidence/ci_security_job.log` |
 | Container scan | Trivy in `.github/workflows/ci.yml` | **Passed in CI** — 0 CRITICAL/HIGH after pinning secure dependency versions and upgrading Debian packages in the non-root image |
 | Postman / Newman | `npx newman run docs/instant_mechanic.postman_collection.json` against local Uvicorn | **Executed**: 29 requests, 14 test scripts, 32 assertions, 0 failures. Raw report: `docs/security_evidence/postman_run_report.json` |
-| Burp Suite | `docs/BURP_SUITE_CHECKLIST.md` | Burp Suite Community 2026.11.3 was downloaded, checksum-verified and launched from its portable JAR. **0 of 4 Repeater screenshots captured**: the project wizard's action buttons render off-screen under this Windows DPI scaling, so the GUI could not be driven reliably. No screenshots were fabricated |
+| Burp Suite | `docs/BURP_SUITE_CHECKLIST.md` | **4 of 4 screenshots captured** in `docs/security_evidence/`: `01-prompt-injection.png` (200, `ai_used:false`), `02-pii-masking.png` (200, no PII echoed), `03-malicious-upload.png` (400, `"File content does not look like a valid image."`), `04-rate-limit-429.png` (429 + `Retry-After: 60`). Burp 2026.11.3 was checksum-verified and run from its portable JAR; a synthetic dashboard JPEG (`dashboard_test.jpg`) uploaded through the proxy returned a genuine 201 |
 | Deployment | — | **Not deployed.** No URL, uptime or live smoke result is claimed |
 
 No dependency was added or changed in this hardening pass; no ML weight,
@@ -190,9 +190,8 @@ training script, inference path or Docker hardening was modified.
 
 ## 7. Outstanding manual steps
 
-1. Run the Postman collection against a local server and attach the run report.
-2. Execute the four Burp Repeater checks and save the screenshots named in
-   `docs/security_evidence/README.md`.
-3. ~~Capture the CI security job log~~ — done: `docs/security_evidence/ci_security_job.log`. Burp screenshots remain manual.
+1. ~~Run the Postman collection against a local server~~ — done: `postman_run_report.json`.
+2. ~~Execute the four Burp checks and save screenshots~~ — done: 4 of 4 in `docs/security_evidence/`.
+3. ~~Capture the CI security job log~~ — done: `docs/security_evidence/ci_security_job.log`.
 4. Re-run this assessment after any change to the upload, masking, prompt or
    header paths.

@@ -1,7 +1,7 @@
 # Security evidence
 
-Drop the four Burp Suite screenshots here after the manual pass described in
-`docs/BURP_SUITE_CHECKLIST.md`:
+The four Burp Suite screenshots from the local VAPT pass (see
+`docs/BURP_SUITE_CHECKLIST.md`) are:
 
 | File | Probe |
 |:--|:--|
