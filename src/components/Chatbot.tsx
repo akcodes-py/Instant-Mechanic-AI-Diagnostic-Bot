@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CONTACT, HistoryData, api, Diagnosis } from '../api';
+import { CONTACT, HistoryData, Job, api, Diagnosis } from '../api';
 
 interface Msg { role: 'user' | 'assistant'; content: string; ai?: boolean }
 
@@ -9,6 +9,28 @@ const URGENCY_STYLE: Record<string, string> = {
   high: 'bg-orange-400/15 text-orange-300 border-orange-400/40',
   critical: 'bg-red-500/15 text-red-300 border-red-500/50',
 };
+
+const JOB_SKILLS = ['battery_jumpstart', 'flat_tyre', 'towing', 'fuel_delivery', 'key_lockout', 'general_repair', 'inspection'];
+const TERMINAL_JOB = ['ACCEPTED', 'NO_MECHANIC_FOUND', 'CANCELLED', 'COMPLETED'];
+const DEMO_POS = { lat: 28.4595, lng: 77.0266 }; // Sector 75, Gurugram (demo)
+
+function getPosition(): Promise<{ lat: number; lng: number; demo: boolean }> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) { resolve({ ...DEMO_POS, demo: true }); return; }
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, demo: false }),
+      () => resolve({ ...DEMO_POS, demo: true }),
+      { timeout: 5000, maximumAge: 60000 },
+    );
+  });
+}
+
+function jobStatusText(job: Job): string {
+  if (job.status === 'ACCEPTED') return 'A mechanic accepted your job. They will contact you shortly — call us if you do not hear within a few minutes.';
+  if (job.status === 'NO_MECHANIC_FOUND') return 'No nearby mechanic with this skill is online right now. Call us and we will arrange help.';
+  if (job.status === 'OFFERED') return `Waiting for a nearby mechanic to accept… (${job.candidates} candidate${job.candidates === 1 ? '' : 's'} in reach)`;
+  return 'Finding nearby mechanics…';
+}
 
 function Urgency({ level }: { level: string }) {
   return (
@@ -34,6 +56,9 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
   const [booking, setBooking] = useState({ name: '', phone: '', service_type: 'general_repair', location: '', vehicle_details: '', notes: '', scheduled_at: '' });
   const [bookingDone, setBookingDone] = useState<string>('');
   const [bookingId, setBookingId] = useState<string>('');
+  const [job, setJob] = useState<Job | null>(null);
+  const [jobBusy, setJobBusy] = useState(false);
+  const [jobDemoPos, setJobDemoPos] = useState(false);
   const [lookupId, setLookupId] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -48,11 +73,23 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
             if (h.diagnoses[0]) setDiag(h.diagnoses[0]);
           }).catch(() => {});
         }
+        const jid = localStorage.getItem('im-job');
+        if (jid) api.job(jid).then(setJob).catch(() => { try { localStorage.removeItem('im-job'); } catch { /* noop */ } });
       } catch { /* private mode */ }
     }
   }, [open ]);
 
   useEffect(() => { boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight, behavior: 'smooth' }); }, [msgs, loading]);
+
+  // Phase 3 driver polling: refresh the job until a terminal status.
+  useEffect(() => {
+    if (!open || !job?.job_id || TERMINAL_JOB.includes(job.status)) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      api.job(job.job_id).then((j) => { if (!stopped) setJob(j); }).catch(() => { /* keep polling */ });
+    }, 3000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [open, job?.job_id, job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
 
@@ -118,6 +155,23 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Booking failed.');
     } finally { setLoading(false); }
+  }
+
+  async function requestMechanic() {
+    if (!diag) { setError('Get a diagnosis first, then request a nearby mechanic.'); return; }
+    if (job && !TERMINAL_JOB.includes(job.status)) return;
+    setJobBusy(true); setError(''); setSuccess('');
+    try {
+      const pos = await getPosition();
+      setJobDemoPos(pos.demo);
+      const skill = JOB_SKILLS.includes(diag.recommended_service) ? diag.recommended_service : 'general_repair';
+      const created = await api.createJob({ session_id: session, skill, lat: pos.lat, lng: pos.lng });
+      const started = await api.requestJob(created.job_id);
+      setJob(started);
+      try { localStorage.setItem('im-job', started.job_id); } catch { /* noop */ }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not request a mechanic. Call +91 6392077642.');
+    } finally { setJobBusy(false); }
   }
 
   async function lookup() {
@@ -200,10 +254,27 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
               {diag.safety_warning && <p className="mt-1 rounded-lg border border-red-500/40 bg-red-500/10 p-2 text-sm text-red-200"><strong>Safety:</strong> {diag.safety_warning}</p>}
               <p className="mt-1 text-xs text-neutral-400">{diag.disclaimer || 'Preliminary remote assessment — not a confirmed inspection.'}</p>
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <button onClick={() => setShowBooking(true)} className="rounded-xl bg-amber-400 px-4 py-2.5 font-extrabold text-black">🧰 Book Mechanic</button>
-                <a href={CONTACT.phoneHref} className="rounded-xl border border-amber-400/50 px-4 py-2.5 text-center font-bold text-amber-300">📞 Call instead</a>
+                <button onClick={() => setShowBooking(true)} className="min-h-11 rounded-xl bg-amber-400 px-4 py-2.5 font-extrabold text-black">🧰 Book Mechanic</button>
+                <button onClick={requestMechanic} disabled={jobBusy || (!!job && !TERMINAL_JOB.includes(job.status))} className="min-h-11 rounded-xl border border-emerald-400/50 px-4 py-2.5 font-bold text-emerald-300 disabled:opacity-60">{jobBusy ? 'Finding mechanics…' : '📍 Request nearby mechanic'}</button>
+                <a href={CONTACT.phoneHref} className="flex min-h-11 items-center justify-center rounded-xl border border-amber-400/50 px-4 py-2.5 text-center font-bold text-amber-300">📞 Call instead</a>
               </div>
+              {jobDemoPos && !job && <p className="mt-1 text-[11px] text-neutral-500">Uses your browser location if allowed; otherwise the Sector 75 demo area.</p>}
             </article>
+          )}
+
+          {job && (
+            <section className="rounded-2xl border border-emerald-400/30 bg-emerald-400/5 p-4" aria-label="Mechanic request status" role="status">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-extrabold text-white">Nearby mechanic</h3>
+                <span className="inline-block rounded-full border border-emerald-400/40 bg-emerald-400/15 px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-emerald-300">{job.status.replace(/_/g, ' ')}</span>
+              </div>
+              <p className="mt-2 text-sm text-neutral-200">{jobStatusText(job)}</p>
+              <p className="mt-1 text-xs text-neutral-400">Skill: {job.skill.replace(/_/g, ' ')} · Job <span className="break-all">{job.job_id}</span></p>
+              {jobDemoPos && <p className="mt-1 text-[11px] text-neutral-500">Searched around the Sector 75 demo area (browser location unavailable).</p>}
+              {job.status === 'NO_MECHANIC_FOUND' && (
+                <a href={CONTACT.phoneHref} className="mt-3 flex min-h-11 items-center justify-center rounded-xl bg-amber-400 px-4 py-2.5 font-extrabold text-black">📞 Call {CONTACT.phoneDisplay}</a>
+              )}
+            </section>
           )}
 
           {showBooking && (

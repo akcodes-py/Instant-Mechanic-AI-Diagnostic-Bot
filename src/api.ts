@@ -53,6 +53,45 @@ export interface HistoryData {
   uploads: { id: string; kind: string; original_name: string; created_at: string }[];
 }
 
+// --- Phase 3 dispatch (mirrors backend/app/dispatch/views.py) ---
+export type JobStatus = 'NEW' | 'SEARCHING' | 'OFFERED' | 'ACCEPTED' | 'NO_MECHANIC_FOUND' | 'CANCELLED' | 'COMPLETED' | string;
+
+export interface Offer {
+  offer_id: string;
+  job_id: string;
+  mechanic_id: string;
+  status: string;
+  expires_at: number;
+  created_at: number;
+  token?: string;
+  accept_url?: string;
+}
+
+export interface Job {
+  job_id: string;
+  session_id: string | null;
+  skill: string;
+  location: { lat: number; lng: number };
+  status: JobStatus;
+  candidates: number;
+  current_offer_id: string | null;
+  accepted_by: string | null;
+  created_at: number | null;
+  updated_at: number | null;
+  offer?: Offer | null;
+}
+
+export class ApiError extends Error {
+  status?: number;
+  reason?: string;
+  constructor(message: string, status?: number, reason?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit, _attempt = 0): Promise<T> {
   const MAX_RETRIES = 2;
   const RETRY_DELAY_MS = 800;
@@ -78,7 +117,8 @@ async function req<T>(path: string, init?: RequestInit, _attempt = 0): Promise<T
       (data as Record<string, unknown>).detail ||
       Object.values(data || {}).flat().join(' ') ||
       `Request failed (${res.status})`;
-    throw new Error(String(msg));
+    const reason = typeof (data as Record<string, unknown>).reason === 'string' ? String((data as Record<string, unknown>).reason) : undefined;
+    throw new ApiError(String(msg), res.status, reason);
   }
   return data as T;
 }
@@ -137,6 +177,34 @@ export const api = {
   },
   health(): Promise<{ status: string }> {
     return req<{ status: string }>('/api/health/');
+  },
+  // --- Phase 3 dispatch ---
+  createJob(payload: { session_id?: string | null; skill: string; lat: number; lng: number }): Promise<Job> {
+    return req<Job>('/api/jobs/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  },
+  requestJob(jobId: string): Promise<Job> {
+    return req<Job>(`/api/jobs/${encodeURIComponent(jobId)}/request/`, { method: 'POST' });
+  },
+  job(jobId: string): Promise<Job> {
+    return req<Job>(`/api/jobs/${encodeURIComponent(jobId)}/`);
+  },
+  acceptOffer(offerId: string, mechanicId: string, token?: string | null): Promise<{ job: Job }> {
+    return req<{ job: Job }>(`/api/offers/${encodeURIComponent(offerId)}/accept/`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mechanic_id: mechanicId, token: token ?? undefined }),
+    });
+  },
+  declineOffer(offerId: string, mechanicId: string, token?: string | null): Promise<{ job: Job }> {
+    return req<{ job: Job }>(`/api/offers/${encodeURIComponent(offerId)}/decline/`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mechanic_id: mechanicId, token: token ?? undefined }),
+    });
+  },
+  mechanicOffers(mechanicId: string): Promise<{ mechanic_id: string; offers: Offer[] }> {
+    return req(`/api/mechanic/${encodeURIComponent(mechanicId)}/offers/`);
+  },
+  updatePresence(payload: { mechanic_id: string; skill: string; lat: number; lng: number; online?: boolean; rating?: number }): Promise<{ mechanic_id: string; online: boolean }> {
+    return req('/api/mechanics/presence/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   },
 };
 

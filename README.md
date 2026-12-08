@@ -105,7 +105,7 @@ candidates exhausted             → NO_MECHANIC_FOUND (honest terminal state)
 
 - Mechanic accept links carry an HMAC token bound to `(offer, mechanic, expiry)`; driver-facing responses never include it. Notifications carry no phone number and no exact address.
 - Two backends, one protocol: `InMemoryStore` for local/tests, `DynamoDBStore` for AWS. The offer timer is an SQS delayed message — DynamoDB TTL is cleanup only, never the expiry mechanism.
-- Not built yet: mechanic accept page in the frontend, masked calling, live map/WebSocket, payments, Cognito login.
+- Mechanic accept page (`/offer/<offer_id>?mechanic_id=&token=`) and driver status polling in the chatbot are built; masked calling, live map/WebSocket, payments and Cognito login are not.
 
 ### Service endpoints
 
@@ -269,7 +269,7 @@ python backend/scripts/eval_vision_robustness.py   # honestly "skipped" without 
 - No Alembic: `create_all` creates missing tables only.
 - `DISPATCH_BACKEND=memory` is per process — production must use `dynamodb` (two Uvicorn workers do not share jobs).
 - Mechanic search is a filtered scan + haversine sort; no geo index yet. Fine for a pilot fleet.
-- The mechanic accept page, masked calling, WebSocket live updates, payments and Cognito login are **not built**.
+- Masked calling, WebSocket live updates, payments and Cognito login are **not built**. The driver status view polls every 3s (no WebSocket).
 - ML weights, calibration data and a trained ETA model are not included. No accuracy numbers are claimed.
 - No frontend unit/e2e tests; the checklist is a manual audit.
 - **No live deployment, URL, uptime figure or production smoke result exists.**

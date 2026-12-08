@@ -1,15 +1,27 @@
 import { useState } from 'react';
 import Chatbot from './components/Chatbot';
+import OfferPage from './components/OfferPage';
 import { CookieBanner, Coverage, FinalCTA, Footer, Header, Hero, Membership, Pillars, RSAGrid, Steps, Trust, Legal, StickyBar, Page } from './components/Site';
 
 export default function App() {
   const [page, setPage] = useState<Page>('home');
   const [chatOpen, setChatOpen] = useState(false);
+  // Phase 3 mechanic deep link: /offer/<offer_id>?mechanic_id=&token=
+  // (hash form /#/offer/... also works). No router in this app by design.
+  const isOfferLink = /\/offer\/[^/?#]+/.test(window.location.pathname + window.location.hash);
 
   const go = (p: Page) => {
     setPage(p);
     window.scrollTo(0, 0);
   };
+
+  if (isOfferLink) {
+    return (
+      <div className="min-h-screen bg-neutral-950">
+        <OfferPage onHome={() => { window.location.pathname = '/'; }} />
+      </div>
+    );
+  }
 
   if (page !== 'home') {
     return (

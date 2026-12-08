@@ -41,8 +41,10 @@ Pre-launch:
 
 ## Phase 3 dispatch — manual checks
 
-The mechanic accept page is not built yet, so verify the cascade at API level
-(curl/Postman against the local backend):
+Open the mechanic deep link `/offer/<offer_id>?mechanic_id=<id>&token=<token>`
+(from `GET /api/mechanic/<id>/offers/`), or verify the cascade at API level
+(curl/Postman against the local backend). In the chatbot, "Request nearby
+mechanic" polls job status every 3s:
 
 - [ ] `POST /api/mechanics/presence/` for two mechanics with the job skill.
 - [ ] `POST /api/jobs/` then `POST /api/jobs/{id}/request/` — nearest mechanic gets the offer; driver response contains **no** token.
