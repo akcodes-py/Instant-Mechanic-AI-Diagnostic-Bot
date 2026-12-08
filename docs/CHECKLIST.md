@@ -39,14 +39,16 @@ Pre-launch:
 19. ⏭️ Analytics — NOT added (no ID/consent basis); add privacy-conscious analytics only with config + consent. Documented, not faked.
 20. ✅ Clear CTA per view — Call/WhatsApp/Diagnose/Book on every screen incl. chatbot header.
 
-## H3 dispatch simulator - manual checks (ADR-001)
+## Phase 3 dispatch — manual checks
 
-- [ ] Open the Mechanic Console from the header; confirm H3 hex rings render and 6 synthetic mechanics appear.
-- [ ] Toggle a mechanic offline; after 60s it must disappear from supply (TTL).
-- [ ] Create a breakdown and dispatch; confirm an offer with ring and ETA appears (or ESCALATED + hotline).
-- [ ] Accept, then attempt a second accept: only one may win (atomic state transition).
-- [ ] Decline an offer and confirm the cascade continues to the next mechanic/ring.
-- [ ] Advance EN_ROUTE -> ARRIVED -> IN_REPAIR -> COMPLETED; illegal jumps must be rejected.
+The mechanic accept page is not built yet, so verify the cascade at API level
+(curl/Postman against the local backend):
+
+- [ ] `POST /api/mechanics/presence/` for two mechanics with the job skill.
+- [ ] `POST /api/jobs/` then `POST /api/jobs/{id}/request/` — nearest mechanic gets the offer; driver response contains **no** token.
+- [ ] Accept as the wrong mechanic and with a forged token — both must be `403`.
+- [ ] Accept with the signed token from `GET /api/mechanic/{id}/offers/` — job flips to `ACCEPTED`; a second accept race by another live offer must lose with `409`.
+- [ ] Decline (or wait out the 45 s TTL locally) — cascade advances to the next mechanic; exhausting candidates ends in `NO_MECHANIC_FOUND`.
 - [ ] Confirm the emergency CTA always calls +91 6392077642.
-- [ ] This is a manual simulator audit, not an automated test or a live deployment.
+- [ ] This is a manual API audit, not an automated test or a live deployment.
 

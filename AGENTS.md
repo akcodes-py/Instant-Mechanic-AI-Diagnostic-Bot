@@ -1,14 +1,13 @@
 # AGENTS.md — Instant Mechanic
 
-> **Current state (2026-11-22):** `docs/adr/ADR-001-h3-dispatch-platform.md` is the
-> explicit user-approved decision that supersedes this file's single-process scope
-> (no new DB/queue/framework, S3+CloudFront/EC2-only deployment). The additive H3
-> dispatch layer is now part of the repo: `contracts/`, `dispatch-service/`,
-> `spark-jobs/`, `.teamcity/`, `puppet/`, the `/mechanic` console, and new FastAPI
-> services (`spatial`, `ranker`, `event_bus`, `mongo_store`). The old rules below
-> still bind the **original** chat → diagnosis → booking flow and its safety,
-> honesty and secret-handling invariants. Measured gates: **113 pytest passed**,
-> **16 JUnit 5 passed** (`cd dispatch-service && ./gradlew test`), frontend
+> **Current state (2026-12-08):** ADR-001's Kotlin/Kafka/H3 dispatch platform
+> was removed on 2026-12-08 and replaced by Phase 3 (`backend/app/dispatch/`):
+> a Python offer cascade over DynamoDB conditional writes + SQS delayed timers
+> (`DISPATCH_BACKEND=memory` locally, `dynamodb` in AWS via `infra/` CDK). Only
+> the state-machine design was carried over. The rules below still bind the
+> **original** chat → diagnosis → booking flow and its safety, honesty and
+> secret-handling invariants. Measured gates: **100 pytest passed, 1 skipped**
+> (86% coverage) — see the measured-state bullet below; frontend
 > lint/typecheck/build clean (2 pre-existing warnings), `docker compose config --quiet`
 > OK. Still **not deployed**. Where a number below disagrees, use these measured ones.
 
@@ -18,7 +17,7 @@
 - **Frontend:** `src/` — React 19 + Vite 8 + TypeScript 7 + Tailwind 4. State-driven SPA (`App.tsx` switches pages); no router. Typed API client in `src/api.ts`.
 - **Backend:** `backend/` — FastAPI 0.139 + Uvicorn, async SQLAlchemy 2.0 + aiosqlite, SQLite, Pydantic v2. App code in `backend/app/`:
   - `main.py` — app, CORS, lifespan (tables + media dir), routers, security install.
-  - `routes/` — `health.py`, `chat.py`, `upload.py`, `diagnosis.py`, `booking.py`, `history.py`.
+  - `routes/` — `health.py`, `chat.py`, `upload.py`, `diagnosis.py`, `booking.py`, `history.py`, `jobs.py` (Phase 3 dispatch).
   - `models.py`, `schemas.py`, `database.py`, `config.py`, `constants.py`.
   - `middleware/` — `security_headers.py` (HSTS, nosniff, DENY, CSP, no-referrer, COOP/CORP).
   - `services/` — `triage.py`, `ai_service.py`, `media.py`, `session_store.py`, plus optional ML: `vision_service.py`, `nlp_service.py`, `preprocessing.py`, `calibration.py`, `onnx_service.py`.
@@ -27,13 +26,13 @@
   - `dispatch/` — Phase 3 cascade: `types`, `store` (in-memory + DynamoDB conditional writes), `scheduler` (in-memory + SQS delayed timers), `notify` (log + SNS), `security` (HMAC offer tokens), `cascade`, `runtime`.
   - `lambdas/` — `api_handler.py` (Mangum) and `offer_worker.py` (SQS partial-batch failures).
   - `infra/` (repo root) — CDK: `jobs`/`offers`/`mechanics` tables, `offer-timers` queue + DLQ.
-  - `tests/` — 113 pytest tests + 1 skip (API + AI-service + ML-service + security hardening/bias-slice + Phase 3 cascade/API/DynamoDB/worker).
+  - `tests/` — 100 pytest tests + 1 skip (API + AI-service + ML-service + security hardening/bias-slice + Phase 3 cascade/API/DynamoDB/worker).
 - **Docs:** `README.md` (entry point), `docs/API.md` (endpoint contract), `docs/ARCHITECTURE.md` (layers), `docs/DEPLOYMENT.md` (AWS path), `docs/CHECKLIST.md` (manual website audit), `SECURITY_ASSESSMENT.md` (threat model, OWASP LLM 2026 mapping, VAPT log), `docs/BURP_SUITE_CHECKLIST.md` (manual Burp runbook), `docs/instant_mechanic.postman_collection.json` (Postman v2.1). `Full_Stack_Developer_Intern_Task (3).pdf` is the assignment brief — keep it.
 - **Infra:** `Dockerfile.backend`, `Dockerfile.frontend`, `docker-compose.yml`, `.github/workflows/ci.yml`. `ec2-nginx.conf` is an untracked nginx sample for EC2.
 - **Git:** `main` tracks `origin` (GitHub). The FastAPI migration commit is `9740073`; the optional ML build is uncommitted at the time of writing. `fastapi_migration_plan.md`, `pln.md`, `ec2-nginx.conf`, and this file are untracked.
 - **The DRF → FastAPI migration is complete.** The old `backend_django/` reference tree was removed after the new suite passed; it remains in git history. `fastapi_migration_plan.md` is historical — do not re-run it or reintroduce Django/DRF. `pln.md` is the implemented optional-ML plan; treat it as historical once this change lands.
 - **No live deployment is verified.** README says "Not deployed yet"; `docs/DEPLOYMENT.md` is a guide. Never claim a URL, uptime, or smoke result that was not actually tested.
-- **Measured state (2026-12-08, Python 3.14.4):** `113 passed, 1 skipped`, total coverage **86%** (the skip is the optional dashboard-weights integration test; no weights are present). Phase 3 dispatch adds `backend/app/dispatch/` (cascade, in-memory + DynamoDB stores, SQS timers, HMAC offer tokens), `backend/app/routes/jobs.py`, `backend/lambdas/`, `infra/` (CDK) and four test modules (18 tests, all AWS-free; `moto` for the DynamoDB/SQS contract). On 2026-12-08 the older suites were consolidated: same-type duplicates across `test_api`/`test_security_hardening`/`test_api_hardening`/`test_ml_services`/`test_shopassist_security` were merged into single tests (assertions preserved), taking the total from 171 to 113 while coverage held at 86%. Do not re-add per-endpoint duplicate tests for behaviour already asserted in a merged test.
+- **Measured state (2026-12-08, Python 3.14.4):** `100 passed, 1 skipped`, total coverage **86%** (the skip is the optional dashboard-weights integration test; no weights are present). Phase 3 dispatch adds `backend/app/dispatch/` (cascade, in-memory + DynamoDB stores, SQS timers, HMAC offer tokens), `backend/app/routes/jobs.py`, `backend/lambdas/`, `infra/` (CDK) and four test modules (18 tests, all AWS-free; `moto` for the DynamoDB/SQS contract). On 2026-12-08 the older suites were consolidated (same-type duplicates merged, assertions preserved: 171 → 100) and the retired Kotlin/Kafka stack was deleted with its spatial/ranker tests (113 → 100) while coverage held at 86%. Do not re-add per-endpoint duplicate tests for behaviour already asserted in a merged test.
 - **Hygiene:** root `.coverage`, `backend/.coverage`, and old `backend/**/__pycache__` files were tracked historically. This migration removes them, and `.gitignore` now ignores Python/test artifacts. Do not re-add generated files.
 
 ## Source-of-truth rules
@@ -188,14 +187,14 @@ PowerShell note: prefer script files over inline `python -c` when the snippet co
 
 Fast loop for every change:
 
-1. `python -m pytest -q` — must stay **113 passed, 1 skipped** (the skip is the optional weights integration test when `backend/models/dashboard_lights.pt` is absent).
+1. `python -m pytest -q` — must stay **100 passed, 1 skipped** (the skip is the optional weights integration test when `backend/models/dashboard_lights.pt` is absent).
 2. Startup smoke: `cd backend`, run Uvicorn, hit `/api/health/`, then chat → diagnosis → booking → history.
 3. `npm run typecheck` and `npm run build` — clean.
 4. `npm run lint` — currently 0 errors / 2 warnings; do not add warnings.
 5. Manual smoke for the changed path: valid and invalid upload; 400/404/422/429/503/504; confirm errors do not leak secrets. For ML changes, verify `ENABLE_ML_INFERENCE=False` still behaves identically and that missing/bad model paths fall back.
 6. Script smoke: `python backend/scripts/augment_nhtsa.py --help`, `python backend/scripts/create_calibration.py --help`, `python backend/scripts/eval_vision_robustness.py`, `python backend/scripts/eval_security_benchmark.py`. Robustness and benchmark scripts print honest "skipped/not_run" states without weights; never invent numbers. Measured security figures live in `MODEL_CARD.md`.
 
-Current measured baseline (2026-12-08): 113 passed, 1 skipped, 86% total coverage. The skip is the optional `backend/models/dashboard_lights.pt` integration test because no weights are present. Bandit (`-ll`, tests excluded) reports 0 Medium / 0 High; `pip-audit` on pinned deps reports no known vulnerabilities (torch/torchvision CPU wheels are skipped). A TestClient smoke returned health 200, chat `greet`, booking 201. The earlier ML-pinned Docker image built successfully with ultralytics 8.3.155 and runtime imports (`torch`, `torchvision`, `transformers`, `ultralytics`, `albumentations`, `cv2`, `onnxruntime`, `scipy`) passed; `requirements.txt` pins ultralytics 8.4.183, torch 2.10.0+cpu, torchvision 0.25.0+cpu, Pillow 13.0.0 and transformers 5.14.1. Actual model inference was not exercised because no weights are included. Local Python 3.14 vs CI 3.12 is expected.
+Current measured baseline (2026-12-08): 100 passed, 1 skipped, 86% total coverage. The skip is the optional `backend/models/dashboard_lights.pt` integration test because no weights are present. Bandit (`-ll`, tests excluded) reports 0 Medium / 0 High; `pip-audit` on pinned deps reports no known vulnerabilities (torch/torchvision CPU wheels are skipped). A TestClient smoke returned health 200, chat `greet`, booking 201. The earlier ML-pinned Docker image built successfully with ultralytics 8.3.155 and runtime imports (`torch`, `torchvision`, `transformers`, `ultralytics`, `albumentations`, `cv2`, `onnxruntime`, `scipy`) passed; `requirements.txt` pins ultralytics 8.4.183, torch 2.10.0+cpu, torchvision 0.25.0+cpu, Pillow 13.0.0 and transformers 5.14.1. Actual model inference was not exercised because no weights are included. Local Python 3.14 vs CI 3.12 is expected.
 
 CI runs the backend install → pytest → Docker build, a security job (Bandit `-ll`, pip-audit on pinned deps, Trivy CRITICAL/HIGH), and frontend install → lint → typecheck → build. A deployment counts only after the live host passes `/api/health/` and the full chat/diagnosis/booking/upload flow with CORS and HTTPS checked. Record the result; otherwise say "not deployed".
 

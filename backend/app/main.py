@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import init_db
-from app.routes import booking, chat, context, diagnosis, health, history, jobs, ranker, upload
+from app.routes import booking, chat, diagnosis, health, history, jobs, upload
 from app.security.middleware import install_security
 
 
@@ -51,6 +51,3 @@ app.include_router(jobs.router, prefix="/api")
 
 # Rate-limit handler, hardening headers and PII-safe logs.
 install_security(app)
-app.include_router(context.router, prefix="/api")
-# H3 dispatch integration (ADR-001). /rank/eta is called by the Kotlin service.
-app.include_router(ranker.router)
