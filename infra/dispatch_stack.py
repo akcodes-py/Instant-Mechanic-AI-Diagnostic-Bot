@@ -54,6 +54,8 @@ class DispatchStack(cdk.Stack):
             ),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery=True,
+            # Cleanup only. Expiry is enforced by the cascade, never by TTL.
+            time_to_live_attribute="expires_at",
             removal_policy=removal,
         )
         # The mechanic's "my pending offers" screen queries this index.
@@ -67,8 +69,6 @@ class DispatchStack(cdk.Stack):
             ),
             projection_type=dynamodb.ProjectionType.ALL,
         )
-        # Cleanup only. Expiry is enforced by the cascade, never by TTL.
-        self.offers_table.add_time_to_live("expires_at")
 
         self.mechanics_table = dynamodb.Table(
             self,
