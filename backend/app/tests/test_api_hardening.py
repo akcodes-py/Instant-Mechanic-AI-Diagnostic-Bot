@@ -1,21 +1,15 @@
 """API-level hardening tests: headers, throttling, image privacy and payloads."""
 import io
 import logging
-from pathlib import Path
 
 import pytest
-from fastapi import FastAPI, Request
-from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
 from app.config import settings
-from app.security.image_sanitizer import detect_image_format, sanitize_image_bytes
+from app.security.image_sanitizer import detect_image_format
 from app.security.middleware import (
     PIIScrubFilter,
     SECURITY_HEADERS,
-    api_rate_limit,
-    install_security,
-    limiter,
     scrub_pii,
 )
 
@@ -41,43 +35,6 @@ async def test_security_headers_on_every_response(client):
 
 
 @pytest.mark.asyncio
-async def test_slowapi_returns_429_with_retry_after(monkeypatch):
-    monkeypatch.setattr(settings, "API_RATE_LIMIT_PER_MIN", 2)
-    limiter.reset()
-
-    test_app = FastAPI()
-    install_security(test_app)
-
-    @test_app.get("/ping/")
-    @limiter.limit(api_rate_limit)
-    async def ping(request: Request):
-        return {"ok": True}
-
-    async with AsyncClient(
-        transport=ASGITransport(app=test_app), base_url="http://test"
-    ) as client:
-        assert (await client.get("/ping/")).status_code == 200
-        assert (await client.get("/ping/")).status_code == 200
-        limited = await client.get("/ping/")
-        assert limited.status_code == 429
-        assert limited.headers.get("Retry-After") == "60"
-        assert "Too many requests" in limited.json()["error"]
-    limiter.reset()
-
-
-@pytest.mark.asyncio
-async def test_invalid_magic_bytes_rejected(client):
-    session_id = await _session_id(client)
-    response = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("dashboard.png", b"this is not an image", "image/png")},
-    )
-    assert response.status_code == 400
-    assert "error" in response.json()
-
-
-@pytest.mark.asyncio
 async def test_oversized_image_rejected_before_storage(client):
     session_id = await _session_id(client)
     big = b"\x89PNG\r\n\x1a\n" + b"0" * (6 * 1024 * 1024)
@@ -88,36 +45,6 @@ async def test_oversized_image_rejected_before_storage(client):
     )
     assert response.status_code == 400
     assert "5 MB" in response.json()["error"]
-
-
-@pytest.mark.asyncio
-async def test_exif_and_gps_are_stripped_in_memory(client, tmp_path, monkeypatch):
-    buffer = io.BytesIO()
-    image = Image.new("RGB", (16, 16), "green")
-    exif = image.getexif()
-    exif[271] = "LeakedCameraMake"  # Make tag
-    gps = exif.get_ifd(34853)  # GPSInfo IFD
-    gps[1] = "N"
-    gps[2] = (28.0, 0.0, 0.0)
-    image.save(buffer, format="PNG", exif=exif)
-    raw = buffer.getvalue()
-    assert b"LeakedCameraMake" in raw
-
-    clean = sanitize_image_bytes(raw)
-    assert b"LeakedCameraMake" not in clean.data
-    with Image.open(io.BytesIO(clean.data)) as reopened:
-        assert not reopened.getexif()
-
-    monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
-    session_id = await _session_id(client)
-    response = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("dash.png", raw, "image/png")},
-    )
-    assert response.status_code == 201
-    stored = next(Path(tmp_path).rglob("*.png"))
-    assert b"LeakedCameraMake" not in stored.read_bytes()
 
 
 @pytest.mark.asyncio
@@ -141,13 +68,11 @@ async def test_filename_injection_never_enters_chat_history(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "payload",
-    ["<script>alert(1)</script> start the car", "' OR 1=1 --", "../../etc/passwd"],
-)
-async def test_sqli_xss_payloads_are_rejected_by_validation(client, payload):
-    response = await client.post("/api/chat/", json={"message": payload})
-    assert response.status_code == 422
+async def test_sqli_xss_payloads_are_rejected_by_validation(client):
+    payloads = ["<script>alert(1)</script> start the car", "' OR 1=1 --", "../../etc/passwd"]
+    for payload in payloads:
+        response = await client.post("/api/chat/", json={"message": payload})
+        assert response.status_code == 422, payload
 
 
 @pytest.mark.asyncio

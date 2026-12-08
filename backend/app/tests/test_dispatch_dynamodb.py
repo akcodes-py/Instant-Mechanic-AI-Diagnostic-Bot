@@ -1,8 +1,9 @@
 """DynamoDB + SQS behaviour, exercised against moto (no AWS account needed).
 
-These tests exist because the production store is the one that can silently
-break: the in-memory store cannot prove that a conditional expression is
-correct. Skipped automatically if moto is not installed.
+Only the behaviours a fake store cannot prove live here: the two-offer atomic
+claim against real condition expressions (plus the mechanic GSI), expiry
+enforcement in DynamoDB, and the delayed SQS timer. Everything else is covered
+by the in-memory cascade tests.
 """
 from __future__ import annotations
 
@@ -68,20 +69,15 @@ def ddb_client():
         yield client
 
 
-def _store(client) -> DynamoDBStore:
-    return DynamoDBStore("jobs", "offers", "mechanics", region=REGION, client=client)
-
-
 def _service(client):
-    store = _store(client)
-    scheduler = InMemoryScheduler()
+    store = DynamoDBStore("jobs", "offers", "mechanics", region=REGION, client=client)
     service = DispatchService(
         store=store,
-        scheduler=scheduler,
+        scheduler=InMemoryScheduler(),
         notifier=LoggingNotifier(),
         config=CascadeConfig(offer_ttl_seconds=45, max_candidates=3),
     )
-    return service, store, scheduler
+    return service, store
 
 
 def _presence(store, mechanic_id: str, lat: float = 28.4595) -> None:
@@ -97,28 +93,20 @@ def _presence(store, mechanic_id: str, lat: float = 28.4595) -> None:
     )
 
 
-def test_full_flow_against_real_conditional_writes(ddb_client):
-    service, store, _ = _service(ddb_client)
-    _presence(store, "m1")
-
-    job = service.create_job(session_id="s1", skill=SKILL, lat=28.4595, lng=77.0266)
-    job, offer = service.request(job["job_id"])
-    assert offer["mechanic_id"] == "m1"
-
-    token = make_offer_token(offer["offer_id"], "m1", offer["expires_at"])
-    accepted = service.accept(offer["offer_id"], "m1", token)
-
-    assert accepted["status"] == t.JOB_ACCEPTED
-    assert accepted["accepted_by"] == "m1"
-
-
-def test_claim_is_atomic_across_two_offers(ddb_client):
-    service, store, _ = _service(ddb_client)
+def test_claim_is_atomic_across_two_offers_and_index_works(ddb_client):
+    service, store = _service(ddb_client)
     _presence(store, "m1")
     _presence(store, "m2", lat=28.4700)
 
     job = service.create_job(session_id="s1", skill=SKILL, lat=28.4595, lng=77.0266)
     job, first = service.request(job["job_id"])
+    assert first["mechanic_id"] == "m1"
+
+    # The mechanic inbox GSI finds the pending offer.
+    offers = store.list_mechanic_offers("m1")
+    assert len(offers) == 1
+    assert offers[0]["status"] == t.OFFER_PENDING
+    assert store.list_mechanic_offers("nobody") == []
 
     second = {
         "offer_id": t.offer_id_for(job["job_id"], 9),
@@ -133,7 +121,12 @@ def test_claim_is_atomic_across_two_offers(ddb_client):
     # Duplicate creation is refused by the condition expression.
     assert store.create_offer_if_absent(second) is False
 
-    service.accept(first["offer_id"], "m1", make_offer_token(first["offer_id"], "m1", first["expires_at"]))
+    accepted = service.accept(
+        first["offer_id"], "m1",
+        make_offer_token(first["offer_id"], "m1", first["expires_at"]),
+    )
+    assert accepted["status"] == t.JOB_ACCEPTED
+    assert accepted["accepted_by"] == "m1"
 
     with pytest.raises(Conflict) as excinfo:
         service.accept(
@@ -145,7 +138,7 @@ def test_claim_is_atomic_across_two_offers(ddb_client):
 
 
 def test_expired_offer_cannot_be_accepted(ddb_client):
-    service, store, _ = _service(ddb_client)
+    service, store = _service(ddb_client)
     _presence(store, "m1")
     job = service.create_job(session_id="s1", skill=SKILL, lat=28.4, lng=77.0)
     _, offer = service.request(job["job_id"])
@@ -166,27 +159,13 @@ def test_expired_offer_cannot_be_accepted(ddb_client):
     assert excinfo.value.reason == "expired"
 
 
-def test_mechanic_offer_index(ddb_client):
-    service, store, _ = _service(ddb_client)
-    _presence(store, "m1")
-    job = service.create_job(session_id="s1", skill=SKILL, lat=28.4, lng=77.0)
-    service.request(job["job_id"])
-
-    offers = store.list_mechanic_offers("m1")
-    assert len(offers) == 1
-    assert offers[0]["status"] == t.OFFER_PENDING
-    assert store.list_mechanic_offers("nobody") == []
-
-
 @mock_aws
 def test_sqs_scheduler_sends_a_delayed_timer():
     sqs = boto3.client("sqs", region_name=REGION)
     url = sqs.create_queue(QueueName="timers")["QueueUrl"]
 
-    SqsScheduler(queue_url=url, region=REGION).schedule("job-0", "job", 0, 45)
-
-    # A delayed message is not visible immediately, so replace the delay to
-    # inspect the body without waiting a real minute.
+    # A 0-second delay twin lets us inspect the body without waiting a minute;
+    # the real 45-second message is simply not visible yet.
     SqsScheduler(queue_url=url, region=REGION, client=sqs).schedule("job-1", "job", 1, 0)
     messages = sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10).get("Messages", [])
     bodies = [json.loads(m["Body"]) for m in messages]

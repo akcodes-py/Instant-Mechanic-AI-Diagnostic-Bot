@@ -5,7 +5,7 @@
 ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009485?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/frontend-React-61DAFB?logo=react&logoColor=black)
 ![Kotlin](https://img.shields.io/badge/dispatch-Kotlin-A97BFF?logo=kotlin&logoColor=white)
-![pytest](https://img.shields.io/badge/pytest-171%20passed-4C1)
+![pytest](https://img.shields.io/badge/pytest-113%20passed-4C1)
 ![Bandit](https://img.shields.io/badge/Bandit-0%20High%2FMedium-4C1)
 ![pip-audit](https://img.shields.io/badge/pip--audit-clean-4C1)
 ![Trivy](https://img.shields.io/badge/Trivy-0%20fixable%20CRITICAL%2FHIGH-4C1)
@@ -16,7 +16,7 @@
 |:--|:--|
 | **Delivery** | All four PDR phases implemented; automated gates green locally. Deployment runbook: [section 12](#12-deployment-runbook). |
 | **Coverage** | Delhi NCR (National Capital Region). Gurugram / Sector 75 is the simulator demo zone, not the boundary. |
-| **Automated gates** | **171 pytest passed, 1 skipped (87% coverage)** · 12 JUnit 5 + MockK passed · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
+| **Automated gates** | **113 pytest passed, 1 skipped (86% coverage)** · 12 JUnit 5 + MockK passed · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
 | **Security** | Stateless controls, 4/4 Burp VAPT screenshots captured — see [Security & AI safety](#7-security--ai-safety) |
 | **Repository** | [akcodes-py/Instant-Mechanic-AI-Diagnostic-Bot](https://github.com/akcodes-py/Instant-Mechanic-AI-Diagnostic-Bot) |
 
@@ -96,7 +96,7 @@ backend/app/              FastAPI AI service (7 driver endpoints + ranker + cont
   dispatch/               Phase 3 cascade: store (memory/DynamoDB), SQS timers,
                           notifier, HMAC offer tokens, runtime wiring
   middleware/             security response headers (HSTS, nosniff, DENY, CSP)
-  tests/                  171 pytest tests + 1 skip (no live AI calls, no model files)
+  tests/                  113 pytest tests + 1 skip (no live AI calls, no model files)
 backend/lambdas/          Mangum API handler + SQS offer-timer worker
 backend/scripts/          calibration + vision-robustness / security-benchmark evals
 infra/                    CDK: DynamoDB tables, SQS timer queue + DLQ
@@ -315,14 +315,14 @@ Supporting artifacts: [Postman collection](docs/instant_mechanic.postman_collect
 ```powershell
 cd Instant-Mechanic-AI-Diagnostic-Bot
 python -m pytest -q
-# 171 passed, 1 skipped (optional weights integration), 87% coverage; all Groq calls mocked, no model files required
+# 113 passed, 1 skipped (optional weights integration), 86% coverage; all Groq calls mocked, no model files required
 ```
 No live AI calls in tests — every provider interaction is patched. ML tests use empty paths/missing files, so they exercise the safe fallbacks without downloading models. The security suite is `backend/app/tests/test_security_hardening.py` (16 tests: uploads, EXIF, masking, headers, injection, rate limits).
 
 Local benchmark / robustness scripts:
 ```bash
 python backend/scripts/eval_vision_robustness.py --out reports/vision_robustness.json
-python backend/scripts/eval_security_benchmark.py --pytest-count 171 --vision-report reports/vision_robustness.json
+python backend/scripts/eval_security_benchmark.py --pytest-count 113 --vision-report reports/vision_robustness.json
 ```
 
 ### AI, ML and safety
@@ -356,7 +356,7 @@ python backend/scripts/eval_security_benchmark.py --pytest-count 171 --vision-re
 
 ## 9. Testing strategy
 
-- **171 pytest tests** — API, AI services, ML fallbacks, spatial helpers, ranker, event bus, context endpoint, and the Phase 3 cascade. Every provider interaction is mocked and every AWS call is either in-memory or moto-backed; no API key, model file, broker, or AWS account is needed.
+- **113 pytest tests** — API, AI services, ML fallbacks, spatial helpers, ranker, event bus, context endpoint, and the Phase 3 cascade. Every provider interaction is mocked and every AWS call is either in-memory or moto-backed; no API key, model file, broker, or AWS account is needed.
 - **Phase 3 test split** — `test_dispatch_cascade.py` (offer lifecycle, races, stale timers), `test_dispatch_api.py` (HTTP contract), `test_dispatch_dynamodb.py` (moto: real conditional expressions + SQS), `test_dispatch_worker.py` (batch failure isolation).
 - **12 JUnit 5 + MockK tests** — state machine (4), telemetry handling (4), and offer cascade incl. skill filtering, escalation, atomic accept and rejection (8). All in memory via fake ports.
 - **Frontend gates** — `lint`, `typecheck`, `build`.
@@ -371,7 +371,7 @@ Run locally before any deployment:
 
 | Gate | Command | Expected |
 |:--|:--|:--|
-| Backend tests | `python -m pytest -q` | 171 passed, 1 skipped, 87% coverage |
+| Backend tests | `python -m pytest -q` | 113 passed, 1 skipped, 86% coverage |
 | Phase 3 (AWS contract) | `python -m pytest -q backend/app/tests/test_dispatch_dynamodb.py` | 5 passed (needs `moto`) |
 | Dispatch tests | `cd dispatch-service && ./gradlew test` | 12 passed |
 | Frontend | `npm run lint && npm run typecheck && npm run build` | clean (2 known `react(set-state-in-effect)` warnings, 0 errors) |
@@ -382,7 +382,7 @@ Run locally before any deployment:
 | Dispatch smoke | `curl http://localhost:8081/api/dispatch/health/` | `{"message":"ok"}` |
 | Flow smoke | chat → diagnosis → booking → telemetry → dispatch → accept → status | 200/201 responses, one winning accept, `ESCALATED` path reachable |
 
-These gates were re-run locally on 2026-12-08 (backend 171 passed/1 skipped, dispatch 12 passed, frontend lint/typecheck/build clean, Compose config valid, Bandit/pip-audit clean). **They are not a live deployment result** — see below.
+These gates were re-run locally on 2026-12-08 (backend 113 passed/1 skipped, dispatch 12 passed, frontend lint/typecheck/build clean, Compose config valid, Bandit/pip-audit clean). **They are not a live deployment result** — see below.
 
 ---
 
@@ -512,7 +512,7 @@ All four PDR phases were delivered:
 - **Phase 3 — AI Service & Live Hex UI.** Added `/rank/eta` with nearest-distance fallback, best-effort `diagnosis.completed` Kafka publishing, MongoDB chat/media metadata with `/api/context/{session_id}/`, and the React `/mechanic` simulator with `h3-js` hex overlays, 5 s telemetry, offers, job status and hotline escalation.
 - **Phase 4 — Analytics & DevOps.** Authored `spark-jobs/hex_demand.py` (PySpark with a pandas fallback), `.teamcity/settings.kts`, and `puppet/manifests/site.pp`; extended CI with dispatch tests and Compose validation.
 
-Automated gates (re-run 2026-12-08): `python -m pytest -q` → 171 passed, 1 skipped (87% coverage); `cd dispatch-service && ./gradlew test` → 12 passed; `npm run lint/typecheck/build` → clean (2 pre-existing lint warnings); `docker compose config --quiet` (after `copy .env.example .env`) → valid. Start the platform with `docker compose up --build`; use `--profile heavy` for Cassandra and MS SQL. Phase 3 needs no AWS account: `DISPATCH_BACKEND=memory` is the default.
+Automated gates (re-run 2026-12-08): `python -m pytest -q` → 113 passed, 1 skipped (86% coverage); `cd dispatch-service && ./gradlew test` → 12 passed; `npm run lint/typecheck/build` → clean (2 pre-existing lint warnings); `docker compose config --quiet` (after `copy .env.example .env`) → valid. Start the platform with `docker compose up --build`; use `--profile heavy` for Cassandra and MS SQL. Phase 3 needs no AWS account: `DISPATCH_BACKEND=memory` is the default.
 
 **Verification boundary:** the above is the locally implemented and tested scope. Host provisioning, managed-store load testing, TeamCity/Puppet application and the public live URL are deployment activities — follow [section 12](#12-deployment-runbook) and record real results there.
 

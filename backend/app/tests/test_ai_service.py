@@ -38,23 +38,17 @@ def test_parse_normalizes_bad_enums():
     assert output["urgency"] == "medium"
 
 
-def test_groq_chat_timeout_mapped():
-    fake_client = MagicMock()
-    fake_client.chat.completions.create.side_effect = Exception("connection timed out")
-    with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service, "_client", return_value=fake_client
-    ):
-        with pytest.raises(ai_service.AIServiceError) as error:
-            ai_service.groq_chat([{"role": "user", "content": "noise?"}])
-        assert error.value.kind == "timeout"
-
-
-def test_groq_chat_rate_limit_mapped():
-    fake_client = MagicMock()
-    fake_client.chat.completions.create.side_effect = Exception("429 rate_limit_exceeded")
-    with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service, "_client", return_value=fake_client
-    ):
-        with pytest.raises(ai_service.AIServiceError) as error:
-            ai_service.groq_chat([{"role": "user", "content": "noise?"}])
-        assert error.value.kind == "rate_limit"
+def test_groq_chat_errors_are_mapped_by_kind():
+    cases = [
+        ("connection timed out", "timeout"),
+        ("429 rate_limit_exceeded", "rate_limit"),
+    ]
+    for message, kind in cases:
+        fake_client = MagicMock()
+        fake_client.chat.completions.create.side_effect = Exception(message)
+        with patch.object(ai_service, "is_configured", return_value=True), patch.object(
+            ai_service, "_client", return_value=fake_client
+        ):
+            with pytest.raises(ai_service.AIServiceError) as error:
+                ai_service.groq_chat([{"role": "user", "content": "noise?"}])
+            assert error.value.kind == kind

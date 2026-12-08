@@ -74,13 +74,9 @@ def _image(tmp_path):
     return path
 
 
-def test_vision_not_available_when_no_model(monkeypatch):
+def test_vision_unavailable_without_model_returns_safe_fallback(monkeypatch):
     monkeypatch.setattr(settings, "VISION_MODEL_PATH", "")
     assert vision_service.is_available() is False
-
-
-def test_detect_returns_safe_fallback(monkeypatch):
-    monkeypatch.setattr(settings, "VISION_MODEL_PATH", "")
     assert vision_service.detect_warning_lights("missing.jpg") == []
 
 
@@ -171,13 +167,6 @@ def test_detect_unreliable_weak_classes(monkeypatch, tmp_path):
     assert all(item["reliable"] is False for item in result)
 
 
-def test_detect_empty_result(monkeypatch, tmp_path):
-    model = _FakeModel({}, [])
-    monkeypatch.setattr(vision_service, "load_model", lambda: model)
-
-    assert vision_service.detect_warning_lights(_image(tmp_path)) == []
-
-
 def test_detect_inference_exception_returns_empty(monkeypatch, tmp_path, caplog):
     model = _FakeModel({}, [], error=RuntimeError("model exploded"))
     monkeypatch.setattr(vision_service, "load_model", lambda: model)
@@ -245,13 +234,9 @@ def test_optional_dashboard_weights_integration(tmp_path, monkeypatch):
         assert detection["confidence"] == round(detection["confidence"], 3)
 
 
-def test_nlp_not_available_when_no_model(monkeypatch):
+def test_nlp_unavailable_without_model_returns_safe_fallback(monkeypatch):
     monkeypatch.setattr(settings, "NLP_MODEL_PATH", "")
     assert nlp_service.is_available() is False
-
-
-def test_classify_returns_safe_fallback(monkeypatch):
-    monkeypatch.setattr(settings, "NLP_MODEL_PATH", "")
     assert nlp_service.classify_symptoms("engine overheating") == {
         "predictions": [],
         "top_label": "",
@@ -270,11 +255,8 @@ def test_map_fault_to_service():
     assert nlp_service.map_fault_to_service("unknown_fault") == "general_repair"
 
 
-def test_preprocess_returns_original_on_missing():
+def test_preprocess_and_quality_check_are_safe_on_missing_file():
     assert preprocessing.preprocess_for_inference("missing.jpg") == "missing.jpg"
-
-
-def test_is_low_quality_false_on_missing():
     assert preprocessing.is_low_quality("missing.jpg") is False
 
 
@@ -302,16 +284,12 @@ def test_conformal_predictor():
     assert result["coverage_guarantee"] == pytest.approx(0.95)
 
 
-def test_route_deterministic():
+def test_calibration_routing_depends_on_set_size():
     payload = {"summary": "ml result"}
     assert calibration.route_prediction({"set_size": 1}, payload, "history") == (
         payload,
         "deterministic",
     )
-
-
-def test_route_escalate():
-    payload = {"summary": "ml result"}
     assert calibration.route_prediction({"set_size": 4}, payload, "history") == (
         None,
         "escalate_to_llm",
@@ -322,16 +300,13 @@ def test_load_calibration_missing(tmp_path):
     assert calibration.load_calibration_params(tmp_path / "missing.json") is None
 
 
-def test_onnx_vision_fallback():
+def test_onnx_fallbacks_without_models():
     assert onnx_service.run_vision_onnx("missing.jpg") == {
         "detections": [],
         "count": 0,
         "labels": [],
         "analyzed": False,
     }
-
-
-def test_onnx_nlp_fallback():
     result = onnx_service.run_nlp_onnx("engine noise", None)
     assert isinstance(result, np.ndarray)
     assert result.size == 0

@@ -1,4 +1,9 @@
-"""Phase 3 API contract tests. AWS-free: the in-memory store backs the routes."""
+"""Phase 3 API contract tests. AWS-free: the in-memory store backs the routes.
+
+One test per behaviour. Accept/decline/race invariants live in
+``test_dispatch_cascade.py``; this file only proves the HTTP shape, the signed
+token handling, and honest rejections.
+"""
 from __future__ import annotations
 
 import pytest
@@ -45,6 +50,12 @@ async def create_and_request(client):
     return job_id, started.json()
 
 
+async def pending_offer(client, mechanic_id: str) -> dict:
+    offers = await client.get(f"/api/mechanic/{mechanic_id}/offers/")
+    assert offers.status_code == 200
+    return offers.json()["offers"][0]
+
+
 @pytest.mark.asyncio
 async def test_full_accept_flow(client):
     await add_presence(client, "m1")
@@ -55,9 +66,7 @@ async def test_full_accept_flow(client):
     # The driver must never receive the mechanic's accept token.
     assert "token" not in body["offer"]
 
-    offers = await client.get("/api/mechanic/m1/offers/")
-    assert offers.status_code == 200
-    offer = offers.json()["offers"][0]
+    offer = await pending_offer(client, "m1")
     assert offer["token"]
 
     accepted = await client.post(
@@ -74,9 +83,10 @@ async def test_full_accept_flow(client):
 
 @pytest.mark.asyncio
 async def test_deep_link_query_accept_works(client):
+    """SMS links carry mechanic_id + token as query params, not a JSON body."""
     await add_presence(client, "m1")
-    _, body = await create_and_request(client)
-    offer = (await client.get("/api/mechanic/m1/offers/")).json()["offers"][0]
+    await create_and_request(client)
+    offer = await pending_offer(client, "m1")
 
     accepted = await client.post(
         f"/api/offers/{offer['offer_id']}/accept/",
@@ -86,60 +96,43 @@ async def test_deep_link_query_accept_works(client):
 
 
 @pytest.mark.asyncio
-async def test_invalid_token_is_rejected(client):
+async def test_forged_token_and_wrong_mechanic_are_rejected(client):
     await add_presence(client, "m1")
-    _, body = await create_and_request(client)
-    offer = (await client.get("/api/mechanic/m1/offers/")).json()["offers"][0]
+    await add_presence(client, "m2", lat=28.4700)
+    await create_and_request(client)
+    offer = await pending_offer(client, "m1")
 
-    rejected = await client.post(
+    forged = await client.post(
         f"/api/offers/{offer['offer_id']}/accept/",
         json={"mechanic_id": "m1", "token": "forged"},
     )
-    assert rejected.status_code == 403
-    assert "error" in rejected.json()
+    assert forged.status_code == 403
 
-
-@pytest.mark.asyncio
-async def test_other_mechanic_cannot_accept(client):
-    await add_presence(client, "m1")
-    await add_presence(client, "m2", lat=28.4700)
-    _, body = await create_and_request(client)
-    offer = (await client.get("/api/mechanic/m1/offers/")).json()["offers"][0]
-
-    rejected = await client.post(
+    wrong = await client.post(
         f"/api/offers/{offer['offer_id']}/accept/",
         json={"mechanic_id": "m2", "token": offer["token"]},
     )
-    assert rejected.status_code == 403
+    assert wrong.status_code == 403
 
 
 @pytest.mark.asyncio
-async def test_no_mechanics_returns_honest_status(client):
-    job_id, body = await create_and_request(client)
+async def test_rejections_and_no_mechanic_are_honest(client):
+    # Unknown job.
+    assert (await client.get("/api/jobs/does-not-exist/")).status_code == 404
+
+    # Validation: field-keyed 400s.
+    bad_skill = await client.post(
+        "/api/jobs/", json={"skill": "invalid_skill", "lat": 28.4, "lng": 77.0}
+    )
+    assert bad_skill.status_code == 400
+    assert "skill" in bad_skill.json()
+
+    bad_coords = await client.post(
+        "/api/jobs/", json={"skill": "flat_tyre", "lat": 999, "lng": 77.0}
+    )
+    assert bad_coords.status_code == 400
+
+    # Nobody online: honest terminal status, no fabricated match.
+    _, body = await create_and_request(client)
     assert body["status"] == "NO_MECHANIC_FOUND"
     assert body["offer"] is None
-
-
-@pytest.mark.asyncio
-async def test_unknown_job_is_404(client):
-    response = await client.get("/api/jobs/does-not-exist/")
-    assert response.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_invalid_skill_rejected(client):
-    response = await client.post(
-        "/api/jobs/",
-        json={"skill": "invalid_skill", "lat": 28.4, "lng": 77.0},
-    )
-    assert response.status_code == 400
-    assert "skill" in response.json()
-
-
-@pytest.mark.asyncio
-async def test_out_of_range_coordinates_rejected(client):
-    response = await client.post(
-        "/api/jobs/",
-        json={"skill": "flat_tyre", "lat": 999, "lng": 77.0},
-    )
-    assert response.status_code == 400

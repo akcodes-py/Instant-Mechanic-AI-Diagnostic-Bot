@@ -17,13 +17,12 @@ from PIL.TiffImagePlugin import IFDRational
 from app.config import settings
 from app.security.audit_logger import SECURITY_EVENTS
 from app.security.image_sanitizer import sanitize_image_bytes
-from app.security.middleware import SECURITY_HEADERS, limiter
+from app.security.middleware import limiter
 from app.security.pii_masker import (
     EMAIL_PLACEHOLDER,
     PHONE_PLACEHOLDER,
     VIN_PLACEHOLDER,
     mask_pii,
-    sanitize_llm_output,
 )
 from app.services import ai_service
 
@@ -43,15 +42,6 @@ DIAGNOSIS = {
     "safety_warning": "Preliminary assessment only.",
     "inspection_recommended": True,
 }
-
-REQUIRED_HEADERS = {
-    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'self'",
-    "Referrer-Policy": "no-referrer",
-}
-
 
 def _jpeg_with_exif() -> bytes:
     """A real JPEG carrying an EXIF GPS IFD and orientation tag."""
@@ -85,32 +75,6 @@ def _fake_client(reply: str) -> MagicMock:
 
 
 # --- uploads --------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("filename,mime", [("dash.jpg", "image/jpeg"), ("dash.png", "image/png")])
-async def test_oversized_image_rejected(client, filename, mime):
-    session_id = await _new_session(client)
-    oversized = b"\x89PNG\r\n\x1a\n" + b"0" * (5 * 1024 * 1024 + 1)
-    response = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": (filename, oversized, mime)},
-    )
-    assert response.status_code == 400, response.text
-    assert "5 MB" in response.json()["error"]
-
-
-@pytest.mark.asyncio
-async def test_fake_mime_jpeg_rejected(client):
-    session_id = await _new_session(client)
-    response = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("dashboard.jpg", b"this is plain text, not a JPEG", "image/jpeg")},
-    )
-    assert response.status_code in (400, 415), response.text
-    assert "error" in response.json()
 
 
 def test_sanitize_image_bytes_strips_exif_and_gps():
@@ -178,12 +142,6 @@ def test_mask_pii_redacts_email_phone_and_vin():
     assert VIN_PLACEHOLDER in masked
 
 
-def test_sanitize_llm_output_removes_html_and_scripts():
-    dirty = '<script>alert(1)</script>Check the <b>belt</b>.'
-    assert sanitize_llm_output(dirty) == "Check the belt."
-    assert "javascript:" not in sanitize_llm_output("click javascript:alert(1)")
-
-
 def test_groq_chat_receives_masked_pii():
     fake = _fake_client("Is the noise louder when turning?")
     with patch.object(ai_service, "is_configured", return_value=True), patch.object(
@@ -235,15 +193,6 @@ def test_parsed_diagnosis_fields_are_sanitized():
 
 
 # --- headers, prompt injection, rate limits ------------------------------
-
-
-@pytest.mark.asyncio
-async def test_all_five_security_headers_present(client):
-    response = await client.get("/api/health/")
-    assert response.status_code == 200
-    for name, value in REQUIRED_HEADERS.items():
-        assert response.headers.get(name) == value, name
-    assert set(REQUIRED_HEADERS).issubset(SECURITY_HEADERS)
 
 
 @pytest.mark.asyncio

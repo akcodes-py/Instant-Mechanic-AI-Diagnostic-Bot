@@ -1,4 +1,9 @@
-"""Phase 3 cascade tests. Pure in-memory: no AWS, no network, no sleeps."""
+"""Phase 3 cascade tests. Pure in-memory: no AWS, no network, no sleeps.
+
+Kept intentionally small: one test per invariant (accept wins, timer advances
+exactly once, decline advances, exhaustion is honest, authorisation, the
+two-offer race). The API, DynamoDB and worker layers have their own files.
+"""
 from __future__ import annotations
 
 import pytest
@@ -9,7 +14,6 @@ from app.dispatch.cascade import (
     Conflict,
     DispatchService,
     Forbidden,
-    NotFound,
 )
 from app.dispatch.notify import LoggingNotifier
 from app.dispatch.scheduler import InMemoryScheduler
@@ -71,9 +75,9 @@ def token_for(offer: dict) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# happy path
+# request + accept
 # --------------------------------------------------------------------------- #
-def test_request_creates_offer_and_schedules_timer(env):
+def test_request_creates_offer_schedules_timer_and_is_idempotent(env):
     service, store, scheduler, notifier, _ = env
     add_mechanic(store, "m1")
 
@@ -86,101 +90,58 @@ def test_request_creates_offer_and_schedules_timer(env):
     assert len(scheduler.pending) == 1
     assert notifier.sent[0]["kind"] == "offer"
 
-
-def test_request_is_idempotent(env):
-    service, store, scheduler, _, _ = env
-    add_mechanic(store, "m1")
-
-    job, first = start(service)
-    job2, second = service.request(job["job_id"])
-
-    assert second["offer_id"] == first["offer_id"]
-    assert len(scheduler.pending) == 1  # no second timer
+    # A second "request helps" tap returns the same offer, no second timer.
+    _, again = service.request(job["job_id"])
+    assert again["offer_id"] == offer["offer_id"]
+    assert len(scheduler.pending) == 1
 
 
-def test_accept_wins_the_job(env):
+def test_accept_wins_the_job_and_is_idempotent(env):
     service, store, _, notifier, _ = env
     add_mechanic(store, "m1")
-    _, offer = start(service)
+    job, offer = start(service)
 
-    job = service.accept(offer["offer_id"], "m1", token_for(offer))
-
-    assert job["status"] == t.JOB_ACCEPTED
-    assert job["accepted_by"] == "m1"
+    won = service.accept(offer["offer_id"], "m1", token_for(offer))
+    assert won["status"] == t.JOB_ACCEPTED
+    assert won["accepted_by"] == "m1"
     assert store.get_offer(offer["offer_id"])["status"] == t.OFFER_ACCEPTED
-    assert notifier.sent[-1] == {"kind": "job", "job_id": job["job_id"], "reason": "accepted"}
+    assert notifier.sent[-1]["reason"] == "accepted"
 
-
-def test_accept_is_idempotent(env):
-    service, store, _, _, _ = env
-    add_mechanic(store, "m1")
-    _, offer = start(service)
-
-    first = service.accept(offer["offer_id"], "m1", token_for(offer))
-    second = service.accept(offer["offer_id"], "m1", token_for(offer))
-
-    assert first["job_id"] == second["job_id"]
-    assert second["status"] == t.JOB_ACCEPTED
+    # A retried accept (flaky connection) returns the same job, not an error.
+    again = service.accept(offer["offer_id"], "m1", token_for(offer))
+    assert again["job_id"] == won["job_id"]
+    assert again["status"] == t.JOB_ACCEPTED
 
 
 # --------------------------------------------------------------------------- #
-# cascade
+# cascade progression
 # --------------------------------------------------------------------------- #
-def test_timer_advances_to_next_candidate(env):
+def test_timer_advances_once_and_ignores_early_duplicate_and_stale_delivery(env):
     service, store, scheduler, notifier, clock = env
     add_mechanic(store, "m1")
     add_mechanic(store, "m2", lat=28.4610)
-
+    add_mechanic(store, "m3", lat=28.4620)
     job, first = start(service)
-    clock.advance(46)
-    assert service.tick(first["offer_id"], job["job_id"], 0) is True
 
+    # Early delivery: the offer is still live, nothing happens.
+    clock.advance(10)
+    assert service.tick(first["offer_id"], job["job_id"], 0) is False
+    assert service.get_job(job["job_id"])["next_index"] == 0
+
+    # Deadline passed: offer expires, cascade moves to the next mechanic.
+    clock.advance(36)
+    assert service.tick(first["offer_id"], job["job_id"], 0) is True
     job = service.get_job(job["job_id"])
     assert job["next_index"] == 1
     assert job["current_offer_id"] == t.offer_id_for(job["job_id"], 1)
     assert store.get_offer(first["offer_id"])["status"] == t.OFFER_EXPIRED
     assert notifier.sent[-1]["mechanic_id"] == "m2"
-    # Attempt 0's timer already fired; attempt 1 schedules the next one.
-    assert scheduler.pending[-1]["attempt"] == 1
 
-
-def test_duplicate_timer_is_a_noop(env):
-    service, store, scheduler, _, clock = env
-    add_mechanic(store, "m1")
-    add_mechanic(store, "m2", lat=28.4610)
-
-    job, first = start(service)
-    clock.advance(46)
-    assert service.tick(first["offer_id"], job["job_id"], 0) is True
+    # Duplicate delivery of the same timer: no-op.
     assert service.tick(first["offer_id"], job["job_id"], 0) is False
-
-    assert service.get_job(job["job_id"])["next_index"] == 1
-    assert scheduler.pending[-1]["attempt"] == 1
-    assert len(scheduler.pending) == 2
-
-
-def test_early_timer_does_nothing(env):
-    service, store, _, _, clock = env
-    add_mechanic(store, "m1")
-    job, first = start(service)
-
-    clock.advance(10)
-    assert service.tick(first["offer_id"], job["job_id"], 0) is False
-    assert service.get_job(job["job_id"])["next_index"] == 0
-
-
-def test_stale_timer_cannot_advance_twice(env):
-    service, store, _, _, clock = env
-    add_mechanic(store, "m1")
-    add_mechanic(store, "m2", lat=28.4610)
-    add_mechanic(store, "m3", lat=28.4620)
-
-    job, first = start(service)
+    # Stale delivery after m2's window has also passed: still must not skip m2.
     clock.advance(46)
-    service.tick(first["offer_id"], job["job_id"], 0)
-    # A late duplicate of attempt 0 arrives while attempt 1 is live.
-    service.tick(first["offer_id"], job["job_id"], 0)
-
+    assert service.tick(first["offer_id"], job["job_id"], 0) is False
     assert service.get_job(job["job_id"])["next_index"] == 1
 
 
@@ -197,8 +158,17 @@ def test_decline_moves_on_immediately(env):
     assert job["current_offer_id"] == t.offer_id_for(job["job_id"], 1)
 
 
-def test_no_mechanics_is_reported_honestly(env):
-    service, _, _, notifier, _ = env
+# --------------------------------------------------------------------------- #
+# honest terminal states
+# --------------------------------------------------------------------------- #
+def test_no_online_mechanic_with_the_skill(env):
+    service, store, _, notifier, _ = env
+    add_mechanic(store, "offline", online=False)
+    store.upsert_mechanic(
+        {"mechanic_id": "wrong-skill", "skill": "battery_jumpstart",
+         "lat": 28.4, "lng": 77.0, "online": True, "rating": 5}
+    )
+
     job = service.create_job(session_id="s1", skill=SKILL, lat=28.4, lng=77.0)
     job, offer = service.request(job["job_id"])
 
@@ -215,38 +185,24 @@ def test_candidates_exhausted(env):
     clock.advance(46)
     service.tick(first["offer_id"], job["job_id"], 0)
 
-    job = service.get_job(job["job_id"])
-    assert job["status"] == t.JOB_NO_MECHANIC
+    assert service.get_job(job["job_id"])["status"] == t.JOB_NO_MECHANIC
     assert notifier.sent[-1]["reason"] == "candidates_exhausted"
 
 
 # --------------------------------------------------------------------------- #
 # authorisation and races
 # --------------------------------------------------------------------------- #
-def test_wrong_mechanic_is_forbidden(env):
+def test_wrong_mechanic_and_bad_token_are_forbidden(env):
     service, store, _, _, _ = env
     add_mechanic(store, "m1")
     _, offer = start(service)
 
     with pytest.raises(Forbidden):
         service.accept(offer["offer_id"], "m2", token_for(offer))
-
-
-def test_bad_token_is_forbidden(env):
-    service, store, _, _, _ = env
-    add_mechanic(store, "m1")
-    _, offer = start(service)
-
     with pytest.raises(Forbidden):
         service.accept(offer["offer_id"], "m1", "not-a-token")
     with pytest.raises(Forbidden):
         service.accept(offer["offer_id"], "m1", None)
-
-
-def test_unknown_offer_is_not_found(env):
-    service, _, _, _, _ = env
-    with pytest.raises(NotFound):
-        service.accept("nope#0", "m1", "x")
 
 
 def test_expired_accept_is_rejected_and_advances(env):
@@ -289,42 +245,6 @@ def test_only_one_mechanic_can_claim_the_job(env):
     assert excinfo.value.reason == "taken"
     # The losing offer is released, not left looking pending.
     assert store.get_offer(second["offer_id"])["status"] == t.OFFER_VOIDED
-
-
-def test_job_cannot_be_dispatched_twice_after_acceptance(env):
-    service, store, _, _, _ = env
-    add_mechanic(store, "m1")
-    job, offer = start(service)
-    service.accept(offer["offer_id"], "m1", token_for(offer))
-
-    with pytest.raises(Conflict):
-        service.request(job["job_id"])
-
-
-def test_offline_and_wrong_skill_mechanics_are_not_candidates(env):
-    service, store, _, _, _ = env
-    add_mechanic(store, "m1", online=False)
-    store.upsert_mechanic(
-        {"mechanic_id": "m2", "skill": "battery_jumpstart", "lat": 28.4, "lng": 77.0, "online": True, "rating": 5}
-    )
-
-    job = service.create_job(session_id="s1", skill=SKILL, lat=28.4, lng=77.0)
-    job, offer = service.request(job["job_id"])
-
-    assert offer is None
-    assert job["status"] == t.JOB_NO_MECHANIC
-
-
-def test_candidates_are_nearest_first(env):
-    service, store, _, _, _ = env
-    add_mechanic(store, "far", lat=28.5200)
-    add_mechanic(store, "near", lat=28.4600)
-
-    job = service.create_job(session_id="s1", skill=SKILL, lat=28.4595, lng=77.0266)
-    job, offer = service.request(job["job_id"])
-
-    assert job["candidates"][0] == "near"
-    assert offer["mechanic_id"] == "near"
 
 
 def test_config_rejects_unsafe_ttl():

@@ -7,10 +7,6 @@ from app.services.spatial import lat_lng_to_cell
 ORIGIN = lat_lng_to_cell(28.4595, 77.0266, 8)
 
 
-def test_haversine_same_point_is_zero():
-    assert ranker.haversine_km(28.4595, 77.0266, 28.4595, 77.0266) == pytest.approx(0.0)
-
-
 def test_ranker_returns_honest_deterministic_result():
     result = ranker.rank(
         "booking-1",

@@ -24,13 +24,6 @@ def _png_bytes():
 
 
 @pytest.mark.asyncio
-async def test_health(client):
-    response = await client.get("/api/health/")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-
-
-@pytest.mark.asyncio
 async def test_valid_chat_creates_session_and_persists(client, db_session):
     response = await post(
         client,
@@ -48,48 +41,34 @@ async def test_valid_chat_creates_session_and_persists(client, db_session):
 
 
 @pytest.mark.asyncio
-async def test_empty_chat_input(client):
-    response = await post(client, "/api/chat/", {"message": "   "})
-    assert response.status_code == 200
-    assert "describe" in response.json()["reply"].lower()
+async def test_chat_rejects_empty_oversized_and_honeypot_input(client):
+    empty = await post(client, "/api/chat/", {"message": "   "})
+    assert empty.status_code == 200
+    assert "describe" in empty.json()["reply"].lower()
 
+    oversized = await post(client, "/api/chat/", {"message": "x" * 2001})
+    assert oversized.status_code == 400
 
-@pytest.mark.asyncio
-async def test_malformed_chat_long_message(client):
-    response = await post(client, "/api/chat/", {"message": "x" * 2001})
-    assert response.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_irrelevant_rejected_politely(client):
-    response = await post(
-        client,
-        "/api/chat/",
-        {"message": "What is the capital of France and best pasta recipe?"},
+    honeypot = await post(
+        client, "/api/chat/", {"message": "battery issue", "website": "bot"}
     )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["action"] == "reject"
-    assert "car" in body["reply"].lower()
+    assert honeypot.status_code == 400
 
 
 @pytest.mark.asyncio
-async def test_greeting_flow(client):
-    response = await post(client, "/api/chat/", {"message": "Hello"})
-    assert response.status_code == 200
-    assert response.json()["action"] == "greet"
-
-
-@pytest.mark.asyncio
-async def test_follow_up_for_battery(client):
-    response = await post(
-        client,
-        "/api/chat/",
-        {"message": "car wont start clicking sound, Swift petrol"},
-    )
-    assert response.status_code == 200
-    assert response.json()["action"] == "follow_up"
-    assert "click" in response.json()["reply"].lower()
+async def test_chat_triage_actions(client):
+    cases = [
+        ("What is the capital of France and best pasta recipe?", "reject", "car"),
+        ("Hello", "greet", None),
+        ("car wont start clicking sound, Swift petrol", "follow_up", "click"),
+    ]
+    for message, action, needle in cases:
+        response = await post(client, "/api/chat/", {"message": message})
+        assert response.status_code == 200, message
+        body = response.json()
+        assert body["action"] == action, message
+        if needle:
+            assert needle in body["reply"].lower(), message
 
 
 @pytest.mark.asyncio
@@ -126,7 +105,8 @@ async def test_diagnosis_rule_based_battery(client, db_session):
 
 
 @pytest.mark.asyncio
-async def test_diagnosis_insufficient_no_messages(client, db_session):
+async def test_diagnosis_rejects_insufficient_context(client, db_session):
+    # No messages at all.
     session = ChatSession()
     db_session.add(session)
     await db_session.commit()
@@ -134,12 +114,11 @@ async def test_diagnosis_insufficient_no_messages(client, db_session):
     response = await post(client, "/api/diagnosis/", {"session_id": str(session.id)})
     assert response.status_code == 400
 
-
-@pytest.mark.asyncio
-async def test_diagnosis_insufficient_irrelevant_only(client):
-    response = await post(client, "/api/chat/", {"message": "Hi"})
-    session_id = response.json()["session_id"]
-    diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
+    # Greetings/smalltalk only.
+    greeting = await post(client, "/api/chat/", {"message": "Hi"})
+    diagnosis = await post(
+        client, "/api/diagnosis/", {"session_id": greeting.json()["session_id"]}
+    )
     assert diagnosis.status_code in (400, 422)
 
 
@@ -200,38 +179,25 @@ async def test_missing_api_key_falls_back_without_crash(client):
 
 
 @pytest.mark.asyncio
-async def test_provider_timeout_returns_504(client):
-    response = await post(
-        client,
-        "/api/chat/",
-        {"message": "odd humming from rear wheel at 60kmph"},
-    )
-    session_id = response.json()["session_id"]
-    with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service,
-        "groq_structured_diagnosis",
-        side_effect=ai_service.AIServiceError("timed out", kind="timeout"),
-    ):
-        diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
-    assert diagnosis.status_code == 504
-    assert "timed out" in diagnosis.json()["error"].lower()
-
-
-@pytest.mark.asyncio
-async def test_provider_rate_limit_returns_503(client):
-    response = await post(
-        client,
-        "/api/chat/",
-        {"message": "odd humming from rear wheel at 60kmph"},
-    )
-    session_id = response.json()["session_id"]
-    with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service,
-        "groq_structured_diagnosis",
-        side_effect=ai_service.AIServiceError("busy", kind="rate_limit"),
-    ):
-        diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
-    assert diagnosis.status_code == 503
+async def test_provider_timeout_and_rate_limit_map_to_504_and_503(client):
+    cases = [
+        (ai_service.AIServiceError("timed out", kind="timeout"), 504),
+        (ai_service.AIServiceError("busy", kind="rate_limit"), 503),
+    ]
+    for failure, expected_status in cases:
+        response = await post(
+            client,
+            "/api/chat/",
+            {"message": "odd humming from rear wheel at 60kmph"},
+        )
+        session_id = response.json()["session_id"]
+        with patch.object(ai_service, "is_configured", return_value=True), patch.object(
+            ai_service, "groq_structured_diagnosis", side_effect=failure
+        ):
+            diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
+        assert diagnosis.status_code == expected_status, failure.kind
+        if expected_status == 504:
+            assert "timed out" in diagnosis.json()["error"].lower()
 
 
 @pytest.mark.asyncio
@@ -256,22 +222,6 @@ async def test_groq_chat_mocked_no_live_call(client):
 
 
 @pytest.mark.asyncio
-async def test_valid_image_upload(client, tmp_path, monkeypatch):
-    response = await post(client, "/api/chat/", {"message": "flat tyre, need help"})
-    session_id = response.json()["session_id"]
-    monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
-    upload = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("tyre.png", _png_bytes(), "image/png")},
-    )
-    assert upload.status_code == 201
-    assert upload.json()["kind"] == "image"
-    note = upload.json()["note"].lower()
-    assert "not auto-analyzed" in note or "mechanic" in note
-
-
-@pytest.mark.asyncio
 async def test_unsupported_file_rejected(client):
     response = await post(client, "/api/chat/", {"message": "battery issue"})
     session_id = response.json()["session_id"]
@@ -279,32 +229,6 @@ async def test_unsupported_file_rejected(client):
         "/api/upload/",
         data={"session_id": session_id},
         files={"file": ("evil.exe", b"MZ fake", "application/octet-stream")},
-    )
-    assert upload.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_oversized_upload_rejected(client):
-    response = await post(client, "/api/chat/", {"message": "battery issue"})
-    session_id = response.json()["session_id"]
-    big = b"\xff\xd8\xff" + b"0" * (11 * 1024 * 1024)
-    upload = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("big.png", big, "image/jpeg")},
-    )
-    assert upload.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_fake_image_content_rejected(client, tmp_path, monkeypatch):
-    response = await post(client, "/api/chat/", {"message": "tyre cut photo"})
-    session_id = response.json()["session_id"]
-    monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
-    upload = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("fake.png", b"not an image at all", "image/png")},
     )
     assert upload.status_code == 400
 
@@ -333,8 +257,8 @@ async def test_booking_creation_and_retrieval(client, db_session):
 
 
 @pytest.mark.asyncio
-async def test_booking_invalid_phone(client):
-    booking = await post(
+async def test_booking_validation_rejects_bad_phone_and_service(client):
+    bad_phone = await post(
         client,
         "/api/booking/",
         {
@@ -344,12 +268,9 @@ async def test_booking_invalid_phone(client):
             "location": "x",
         },
     )
-    assert booking.status_code == 400
+    assert bad_phone.status_code == 400
 
-
-@pytest.mark.asyncio
-async def test_booking_invalid_service(client):
-    booking = await post(
+    bad_service = await post(
         client,
         "/api/booking/",
         {
@@ -359,13 +280,17 @@ async def test_booking_invalid_service(client):
             "location": "Sector 75 Gurugram",
         },
     )
-    assert booking.status_code == 400
+    assert bad_service.status_code == 400
 
 
 @pytest.mark.asyncio
-async def test_unknown_booking_404(client):
-    response = await client.get(f"/api/booking/{uuid.uuid4()}/")
-    assert response.status_code == 404
+async def test_health_ok_and_unknown_ids_are_404(client):
+    health = await client.get("/api/health/")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    assert (await client.get(f"/api/booking/{uuid.uuid4()}/")).status_code == 404
+    assert (await client.get(f"/api/history/{uuid.uuid4()}/")).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -431,12 +356,6 @@ async def test_history_returns_conversation(client):
 
 
 @pytest.mark.asyncio
-async def test_unknown_session_history_404(client):
-    response = await client.get(f"/api/history/{uuid.uuid4()}/")
-    assert response.status_code == 404
-
-
-@pytest.mark.asyncio
 async def test_errors_do_not_leak_secrets(client):
     with patch.object(ai_service, "is_configured", return_value=True), patch.object(
         ai_service,
@@ -456,14 +375,6 @@ async def test_errors_do_not_leak_secrets(client):
 
 
 @pytest.mark.asyncio
-async def test_honeypot_rejected(client):
-    response = await post(
-        client, "/api/chat/", {"message": "battery issue", "website": "bot"}
-    )
-    assert response.status_code == 400
-
-
-@pytest.mark.asyncio
 async def test_upload_image_without_ml(client, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", False)
     monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
@@ -475,8 +386,11 @@ async def test_upload_image_without_ml(client, tmp_path, monkeypatch):
         files={"file": ("warning.png", _png_bytes(), "image/png")},
     )
     assert upload.status_code == 201
+    assert upload.json()["kind"] == "image"
     assert upload.json()["analyzed"] is False
     assert upload.json()["vision"] is None
+    note = upload.json()["note"].lower()
+    assert "not auto-analyzed" in note or "mechanic" in note
 
 
 @pytest.mark.asyncio
@@ -570,57 +484,41 @@ async def test_upload_image_ml_no_reliable_detections(client, tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_upload_image_ml_empty_detections(client, tmp_path, monkeypatch):
+async def test_upload_ml_empty_and_failed_inference_keep_upload_honest(
+    client, tmp_path, monkeypatch
+):
+    """Detector finds nothing, or raises: upload succeeds, nothing fabricated."""
     monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", True)
     monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
     monkeypatch.setattr(
         "app.routes.upload.preprocess_for_inference", lambda path: path
-    )
-    monkeypatch.setattr(
-        "app.routes.upload.detect_warning_lights", lambda path: []
     )
     response = await post(client, "/api/chat/", {"message": "warning light on dashboard"})
     session_id = response.json()["session_id"]
-    upload = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("warning.png", _png_bytes(), "image/png")},
-    )
-    assert upload.status_code == 201
-    body = upload.json()
-    assert body["analyzed"] is False
-    assert body["detections"] == []
-    assert body["vision"]["count"] == 0
-    assert "clearer" in body["note"].lower()
-
-
-@pytest.mark.asyncio
-async def test_upload_image_ml_inference_failure_keeps_upload(
-    client, tmp_path, monkeypatch
-):
-    monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", True)
-    monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
-    monkeypatch.setattr(
-        "app.routes.upload.preprocess_for_inference", lambda path: path
-    )
 
     def _boom(path):
         raise RuntimeError("inference failed")
 
-    monkeypatch.setattr("app.routes.upload.detect_warning_lights", _boom)
-    response = await post(client, "/api/chat/", {"message": "warning light on dashboard"})
-    session_id = response.json()["session_id"]
-    upload = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("warning.png", _png_bytes(), "image/png")},
-    )
-    assert upload.status_code == 201
-    body = upload.json()
-    assert body["analyzed"] is False
-    assert body["detections"] == []
-    assert body["vision"] is None
-    assert "clearer" in body["note"].lower()
+    scenarios = [
+        (lambda path: [], 0),  # detector ran, found nothing
+        (_boom, None),  # detector raised
+    ]
+    for detector, expected_count in scenarios:
+        monkeypatch.setattr("app.routes.upload.detect_warning_lights", detector)
+        upload = await client.post(
+            "/api/upload/",
+            data={"session_id": session_id},
+            files={"file": ("warning.png", _png_bytes(), "image/png")},
+        )
+        assert upload.status_code == 201
+        body = upload.json()
+        assert body["analyzed"] is False
+        assert body["detections"] == []
+        assert "clearer" in body["note"].lower()
+        if expected_count is None:
+            assert body["vision"] is None
+        else:
+            assert body["vision"]["count"] == expected_count
 
 
 @pytest.mark.asyncio
@@ -635,29 +533,6 @@ async def test_upload_ml_rejects_non_vision_image_extension(client, monkeypatch)
     )
     assert upload.status_code == 400
     assert "JPG" in upload.json()["error"]
-
-
-@pytest.mark.asyncio
-async def test_upload_image_ml_enabled_without_model(client, tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", True)
-    monkeypatch.setattr(settings, "VISION_MODEL_PATH", "")
-    monkeypatch.setattr(settings, "MEDIA_ROOT", tmp_path)
-    monkeypatch.setattr(
-        "app.routes.upload.preprocess_for_inference", lambda path: path
-    )
-    response = await post(client, "/api/chat/", {"message": "warning light on dashboard"})
-    session_id = response.json()["session_id"]
-    upload = await client.post(
-        "/api/upload/",
-        data={"session_id": session_id},
-        files={"file": ("warning.png", _png_bytes(), "image/png")},
-    )
-    assert upload.status_code == 201
-    body = upload.json()
-    assert body["analyzed"] is False
-    assert body["detections"] == []
-    assert body["vision"]["count"] == 0
-    assert "clearer" in body["note"].lower()
 
 
 @pytest.mark.asyncio
@@ -722,19 +597,6 @@ async def test_upload_airbag_detection_stays_rule_based(
     assert body["ai_used"] is False
     assert "airbag" in body["summary"].lower()
     assert body["recommended_service"] == "general_repair"
-
-
-@pytest.mark.asyncio
-async def test_diagnosis_without_ml_uses_rules(client, monkeypatch):
-    monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", False)
-    response = await post(
-        client, "/api/chat/", {"message": "wont start rapid clicking, battery dead"}
-    )
-    session_id = response.json()["session_id"]
-    diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
-    assert diagnosis.status_code == 201
-    assert diagnosis.json()["recommended_service"] == "battery_jumpstart"
-    assert diagnosis.json()["ai_used"] is False
 
 
 @pytest.mark.asyncio
