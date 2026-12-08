@@ -63,7 +63,7 @@ Parquet archive --> spark-jobs/hex_demand.py (PySpark or pandas fallback)
   layout and H3 conventions. `booking_id` is the shared UUID.
 - **Clean Architecture:** `dispatch-service/src/main/kotlin/.../domain` has no
   framework/DB imports; ports are `SpatialIndex`, `PresenceStore`, `OfferLockStore`,
-  `BookingRepository`, `RankingStrategy`, `EventPublisher`. 16 JUnit 5 tests run in
+  `BookingRepository`, `RankingStrategy`, `EventPublisher`. 12 JUnit 5 tests run in
   memory with fake ports (no Redis/Kafka/SQLite/H3 native lib).
 - **Sources of truth:** Redis hot sets = offer-time presence (Cassandra = audit);
   atomic `UPDATE ... WHERE status IN ('SEARCHING','OFFERED')` = assignment; Redis
@@ -73,3 +73,45 @@ Parquet archive --> spark-jobs/hex_demand.py (PySpark or pandas fallback)
   `model_used: false` when no model is mounted.
 - **Local vs production:** Compose runs Redpanda, Redis, MongoDB and MinIO by
   default; `docker compose --profile heavy up` adds Cassandra and MS SQL.
+
+## Phase 3 dispatch (AWS-native) — the replacement path
+
+The H3/Kotlin fleet above was an over-built first attempt at the same problem.
+Phase 3 implements the matching loop with three DynamoDB tables and one SQS
+queue (see `infra/`), and keeps all ordering logic in Python:
+
+```
+POST /api/jobs/            job NEW
+POST /api/jobs/{id}/request/   candidate list (haversine, skill, online)
+        |                       NEW -> OFFERED (conditional write)
+        v
+   offer PENDING (expires_at = now + 45s)
+        |  SQS delayed message (DelaySeconds = TTL)
+        |  notifier: SNS/SMS/push (no phone, no address)
+        v
+   accept   -> settle offer PENDING->ACCEPTED (condition: unexpired)
+            -> claim job  (condition: no accepted_by AND status IN
+                           SEARCHING/OFFERED)
+   decline  -> settle PENDING->DECLINED -> advance
+   timer    -> settle PENDING->EXPIRED  -> advance
+        |
+        v
+   next candidate / NO_MECHANIC_FOUND
+```
+
+- **No locks.** "Exactly one winner" is a DynamoDB `ConditionExpression`, not a
+  Redis lease. Losing offers are explicitly `VOIDED`, never left `PENDING`.
+- **Timers are hints.** The worker re-reads the offer and acts only if it is
+  still `PENDING` and past `expires_at`; duplicate or late SQS deliveries are
+  no-ops. DynamoDB TTL on `expires_at` is cleanup only — it is far too slow to
+  enforce a 45-second deadline.
+- **Idempotent offer ids.** `offer_id = f"{job_id}-{attempt}"`, so a retried
+  create collides with `attribute_not_exists` instead of duplicating an offer.
+- **Two backends, one protocol.** `InMemoryStore` backs tests and local dev;
+  `DynamoDBStore` backs production. Both are exercised: moto tests assert the
+  conditional expressions, including the two-offer race.
+- **Degraded mode is honest.** No candidate → `NO_MECHANIC_FOUND`. No signing
+  secret with `DEBUG=False` → offer tokens cannot be minted or verified, and
+  accepts fail closed rather than trusting a guessable link.
+- **What is not built yet:** masked calling, live map/WebSocket, payments,
+  Cognito identities, and the compute stack for the API/worker.

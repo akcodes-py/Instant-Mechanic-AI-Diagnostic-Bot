@@ -24,6 +24,11 @@ pytest==9.1.1
 pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 
+# Phase 3 dispatch (AWS-native, optional at runtime: DISPATCH_BACKEND=memory
+# keeps the app fully local). mangum is only imported by backend/lambdas/.
+boto3==1.43.67
+mangum==0.22.0
+
 # Optional ML inference (CPU-only). Model files are mounted, not committed.
 # Install with: pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 # Ultralytics 8.4.x is required to load YOLO11/YOLO26-family weights.

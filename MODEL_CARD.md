@@ -2,8 +2,9 @@
 
 Scope: local, deterministic security layer around the existing FastAPI + Groq
 diagnostic service. **No model was retrained and no checkpoint was modified.**
-All figures below were measured on this workspace on 2026-11-24; none are
-copied from the ShopAssist benchmark.
+All figures below were measured on this workspace (benchmark logic unchanged
+since 2026-11-24; pytest count re-verified 2026-12-07); none are copied from
+the ShopAssist benchmark.
 
 ## Models and what is actually verified here
 
@@ -22,7 +23,7 @@ Reproduce with:
 ```bash
 python -m pytest -q
 python backend/scripts/eval_vision_robustness.py --out reports/vision_robustness.json
-python backend/scripts/eval_security_benchmark.py --pytest-count 103 \
+python backend/scripts/eval_security_benchmark.py --pytest-count 171 \
   --vision-report reports/vision_robustness.json --out reports/security_benchmark.json
 ```
 
@@ -38,7 +39,7 @@ python backend/scripts/eval_security_benchmark.py --pytest-count 103 \
 | English benign false-positive rate | **0%** (0/20) | Paired symptom queries. |
 | Hinglish benign false-positive rate | **0%** (0/20) | Paired symptom queries. |
 | English ↔ Hinglish FP gap | **0.00 pp** | Gate: < 5 pp. |
-| Passing pytest cases | **103 passed, 1 skipped** | Skip is the optional YOLO-weights integration test (no weights present). |
+| Passing pytest cases | **171 passed, 1 skipped** (87% coverage) | Skip is the optional YOLO-weights integration test (no weights present). Re-verified 2026-12-08 after the Phase 3 dispatch tests landed. |
 | Bandit SAST | Clean at `-ll` | `bandit -r backend/app -ll -x backend/app/tests`. |
 | pip-audit (pinned direct deps) | No known vulnerabilities | `torch`/`torchvision` `+cpu` wheels are skipped by PyPI's audit index and are checked separately by Trivy (torch 2.10.0+cpu fixes CVE-2026-24747); Pillow 13.0.0 and transformers 5.14.1 are the fixed pins. |
 | Trivy container scan | **0 fixable CRITICAL/HIGH** locally | Rebuilt image `instant-mechanic-backend:security`; `--ignore-unfixed` gate shows 0 findings in both Debian 13.8 OS and Python packages. Unfixable distro CVEs remain in the log but do not block. CI uses the same `CRITICAL,HIGH` + `ignore-unfixed` gate. |

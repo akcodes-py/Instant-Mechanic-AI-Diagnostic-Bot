@@ -48,6 +48,54 @@ Fields: `session_id`, `file` (images: jpg/jpeg/png/webp, max **5 MB** after in-m
 ## GET /api/health/
 - 200: `{ status: "ok", service: "instant-mechanic-backend" }`
 
+## Phase 3 dispatch (`/api/jobs/`, `/api/offers/`, `/api/mechanics/`)
+
+Enabled always; the backing store is chosen by `DISPATCH_BACKEND` (`memory`
+default, `dynamodb` in AWS). The offer cascade is time-boxed
+(`DISPATCH_OFFER_TTL_SECONDS`, default 45) and capped
+(`DISPATCH_MAX_CANDIDATES`, default 5).
+
+### POST /api/jobs/
+- Body: `{ session_id?, skill, lat, lng }`. `skill` must be one of the booking
+  service types; `lat`/`lng` are range-checked.
+- 201: `{ job_id, session_id, skill, location, status: "NEW", candidates, current_offer_id, accepted_by, created_at, updated_at }`
+- 400: validation errors keyed by field.
+
+### POST /api/jobs/<job_id>/request/
+- Starts the cascade. Idempotent: calling it again returns the live offer.
+- 200: job view plus `offer` (`offer_id`, `mechanic_id`, `status`,
+  `expires_at`) — **no token**; the driver never receives the mechanic's
+  accept credential.
+- Terminal outcome when nobody has the skill online: `status` becomes
+  `NO_MECHANIC_FOUND` and `offer` is `null`. No fabricated match.
+- 404: unknown job. 409: job already accepted/cancelled.
+
+### GET /api/jobs/<job_id>/
+- 200: job view + current `offer`. 404: unknown job.
+- The 128-bit `job_id` is the capability until Cognito lands; treat it as a
+  secret in logs and analytics.
+
+### POST /api/offers/<offer_id>/accept/
+- Credentials: body `{ mechanic_id, token }` or query
+  `?mechanic_id=&token=` (the SMS deep-link form).
+- 200: `{ job }` with `status: "ACCEPTED"` and `accepted_by` set.
+- 403: wrong mechanic or invalid/expired-bound token.
+- 409: `reason: "expired" | "not_pending" | "taken"` — `taken` means another
+  mechanic won the atomic claim.
+- Idempotent: re-sending the same accept returns the same accepted job.
+
+### POST /api/offers/<offer_id>/decline/
+- Same credentials. 200: updated job (cascade advances immediately).
+- Idempotent for an already-declined offer.
+
+### GET /api/mechanic/<mechanic_id>/offers/
+- 200: `{ mechanic_id, offers[] }` limited to `PENDING` offers with a signed
+  `token` and `accept_url`.
+
+### POST /api/mechanics/presence/
+- Body: `{ mechanic_id, skill, lat, lng, online?, rating?, phone? }`.
+- 200: `{ mechanic_id, online }` — the phone number is never echoed.
+
 ## Response hardening (all endpoints)
 - Headers: `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. CORS uses an explicit allowlist (`CORS_ALLOW_ALL` is local-debug only).
 - Access/error logs scrub phone numbers, emails, VINs and number plates before writing.

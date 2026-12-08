@@ -75,6 +75,19 @@ class Settings(BaseSettings):
     MONGO_TIMEOUT_MS: int = 500
     ETA_MODEL_PATH: str = ""
 
+    # Phase 3 dispatch (AWS-native). "memory" keeps the whole flow runnable
+    # locally and in tests; "dynamodb" turns on the conditional-write store.
+    DISPATCH_BACKEND: str = "memory"
+    JOBS_TABLE: str = "instant-mechanic-jobs"
+    OFFERS_TABLE: str = "instant-mechanic-offers"
+    MECHANICS_TABLE: str = "instant-mechanic-mechanics"
+    OFFER_TIMER_QUEUE_URL: str = ""
+    DISPATCH_SNS_TOPIC_ARN: str = ""
+    DISPATCH_SIGNING_SECRET: str = ""
+    DISPATCH_OFFER_TTL_SECONDS: int = 45
+    DISPATCH_MAX_CANDIDATES: int = 5
+    AWS_REGION: str = "ap-south-1"
+
     @property
     def cors_origins(self) -> list[str]:
         raw = self.CORS_ORIGINS or self.CORS_ALLOWED_ORIGINS

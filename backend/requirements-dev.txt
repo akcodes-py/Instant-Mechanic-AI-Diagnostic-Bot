@@ -1,0 +1,5 @@
+# Test/analysis extras only. Never installed in the runtime image.
+-r requirements.txt
+moto[dynamodb,sqs]==5.2.7
+bandit==1.9.4
+pip-audit==2.10.1

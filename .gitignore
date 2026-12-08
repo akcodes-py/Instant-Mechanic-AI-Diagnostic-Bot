@@ -60,3 +60,8 @@ pln.md
 *.njsproj
 *.sln
 *.sw?
+
+# AWS CDK
+infra/cdk.out/
+infra/.venv/
+infra/cdk.context.json

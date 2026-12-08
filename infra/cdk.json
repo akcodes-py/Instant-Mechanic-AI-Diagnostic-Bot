@@ -1,0 +1,10 @@
+{
+  "app": "python app.py",
+  "watch": {
+    "include": ["**/*.py"],
+    "exclude": ["cdk.out", "**/__pycache__"]
+  },
+  "context": {
+    "@aws-cdk/core:newStyleStackSynthesis": true
+  }
+}
