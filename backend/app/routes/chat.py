@@ -103,6 +103,40 @@ async def chat(
     )
     await db.commit()
 
+    # Local-agent demo mode: a mechanic request goes straight to the tool-
+    # calling agent (it can create the job itself). Safety gates above
+    # (injection logging, triage) still ran; unsafe symptoms keep the
+    # emergency guidance below.
+    _MECHANIC_INTENT = ("mechanic", "tow", "roadside", "nearby", "send help", "need help")
+    if (
+        ai_service.provider() == "local-agent"
+        and ai_service.is_configured()
+        and not injection_blocked(message)
+        and any(word in message.lower() for word in _MECHANIC_INTENT)
+    ):
+        try:
+            agent_reply = await run_in_threadpool(
+                ai_service.groq_chat,
+                [{"role": "user", "content": message.strip()}],
+                session_id=str(session.id),
+            )
+        except ai_service.AIServiceError:
+            agent_reply = ""
+        if agent_reply:
+            if is_unsafe(message):
+                agent_reply += " If you see smoke/fire or smell fuel, stop safely and call +91 6392077642 now."
+            db.add(ChatMessage(session_id=session.id, role="assistant", content=agent_reply, ai_used=True))
+            await db.commit()
+            return {
+                "session_id": str(session.id),
+                "reply": agent_reply,
+                "action": "ready",
+                "needs_info": [],
+                "ai_used": True,
+                "diagnosis_ready": True,
+                "unsafe": is_unsafe(message),
+            }
+
     action = decision["action"]
     needs_info = decision.get("needs_info", [])
 

@@ -15,7 +15,7 @@
 |:--|:--|
 | **Delivery** | Chat → diagnosis → booking flow plus Phase 3 offer cascade; automated gates green locally. |
 | **Coverage** | Delhi NCR. Gurugram / Sector 75 is the simulator demo zone, not the boundary. |
-| **Automated gates** | **100 pytest passed, 1 skipped (86% coverage)** · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
+| **Automated gates** | **108 pytest passed, 1 skipped (86% coverage)** · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
 
 ## Contents
 
@@ -76,7 +76,7 @@ backend/
     dispatch/             Phase 3 cascade: store (memory/DynamoDB), SQS timers,
                           notifier, HMAC offer tokens, views, schemas, runtime
     middleware/           security response headers (HSTS, nosniff, DENY, CSP)
-    tests/                100 pytest tests + 1 skip (no live AI calls, no model files)
+    tests/                108 pytest tests + 1 skip (no live AI calls, no model files)
   lambdas/                Mangum API handler + SQS offer-timer worker
   scripts/                calibration + vision-robustness / security-benchmark evals
 infra/                    CDK: DynamoDB tables, SQS timer queue + DLQ (see infra/README.md)
@@ -110,6 +110,8 @@ candidates exhausted             → NO_MECHANIC_FOUND (honest terminal state)
 ### Bedrock agent (optional provider)
 
 Set `AI_PROVIDER=bedrock-agent` and the chat path talks to a **Bedrock Agent** instead of Groq. The agent's tools are Lambda actions (`backend/lambdas/agent_actions.py`): `request_mechanic` (create job + start cascade) and `get_job_status`. Safety stays outside the agent — triage rules, the injection guard and the unsafe-symptom override still run in FastAPI first; the agent only converses and calls tools. Structured diagnosis always uses the Bedrock Converse API (agents return free text). Provision with `cd infra && cdk deploy`, then `python backend/scripts/create_bedrock_agent.py` (see `infra/README.md`). Default provider remains `groq`; Bedrock needs IAM credentials, model access (Anthropic use-case form for Claude models) and quota.
+
+**No AWS handy?** `AI_PROVIDER=local-agent` runs the same tool-calling loop locally on Groq: a chat message asking for a mechanic makes the model call `request_mechanic` itself (demo coordinates when none are given, disclosed in the result). Same tools, same cascade — use it for hands-on demos until Bedrock is activated.
 
 ### Service endpoints
 
@@ -234,7 +236,7 @@ Supporting artifacts: [Postman collection](docs/instant_mechanic.postman_collect
 
 ## 9. Testing strategy
 
-- **100 pytest tests + 1 skip** — API, AI services, ML fallbacks, security suites, bias slice, and Phase 3 (cascade invariants, HTTP contract, moto-backed DynamoDB/SQS contract, SQS worker batch isolation). Every provider interaction is mocked; no API key, model file, broker, or AWS account is needed. Suites were consolidated on 2026-12-08: same-type duplicates merged, assertions preserved.
+- **108 pytest tests + 1 skip** — API, AI services, ML fallbacks, security suites, bias slice, and Phase 3 (cascade invariants, HTTP contract, moto-backed DynamoDB/SQS contract, SQS worker batch isolation). Every provider interaction is mocked; no API key, model file, broker, or AWS account is needed. Suites were consolidated on 2026-12-08: same-type duplicates merged, assertions preserved.
 - **Frontend gates** — `lint`, `typecheck`, `build`.
 - **Manual audits** — [`docs/CHECKLIST.md`](docs/CHECKLIST.md) (website + Phase 3 API checks) is a manual checklist, not automated tests.
 - **CI** — `.github/workflows/ci.yml`: backend pytest + Docker build, security job (Bandit, pip-audit, Trivy), Compose validation, frontend gates.
@@ -247,7 +249,7 @@ Run locally before any deployment:
 
 | Gate | Command | Expected |
 |:--|:--|:--|
-| Backend tests | `python -m pytest -q` | 100 passed, 1 skipped, 86% coverage |
+| Backend tests | `python -m pytest -q` | 108 passed, 1 skipped, 86% coverage |
 | Phase 3 (AWS contract) | `python -m pytest -q backend/app/tests/test_dispatch_dynamodb.py` | 3 passed (needs `moto` from `backend/requirements-dev.txt`) |
 | Frontend | `npm run lint && npm run typecheck && npm run build` | clean (2 known `react(set-state-in-effect)` warnings, 0 errors) |
 | SAST / deps | `bandit -r backend/app -ll -x backend/app/tests` · `pip-audit -r backend/requirements.txt --no-deps --disable-pip` | clean |
@@ -256,7 +258,7 @@ Run locally before any deployment:
 | API smoke | `curl http://localhost:8000/api/health/` | `{"status":"ok",...}` |
 | Flow smoke | chat → diagnosis → booking; create job → request → accept | 200/201 responses, one winning accept |
 
-These gates were re-run locally on 2026-12-08 (backend 100 passed/1 skipped, frontend lint/typecheck/build clean, Compose config valid). **They are not a live deployment result** — see below.
+These gates were re-run locally on 2026-12-08 (backend 108 passed/1 skipped, frontend lint/typecheck/build clean, Compose config valid). **They are not a live deployment result** — see below.
 
 Reproduce the benchmark numbers:
 

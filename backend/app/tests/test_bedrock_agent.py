@@ -148,3 +148,79 @@ def test_agent_action_unknown_function_and_status(monkeypatch):
     status = agent_actions.handler(_event("get_job_status", {"job_id": "job-1"}))
     body = json.loads(status["response"]["functionResponse"]["responseBody"]["TEXT"]["body"])
     assert body["status"] == "OFFERED"
+
+
+# --- local-agent (Groq tool-calling) ----------------------------------------
+
+def _tool_call(call_id, name, args):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=call_id,
+        function=SimpleNamespace(name=name, arguments=json.dumps(args)),
+    )
+
+
+def test_local_agent_calls_request_mechanic_tool(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.dispatch.runtime import get_service, reset_service
+
+    reset_service()
+    service = get_service()
+    service.store.upsert_mechanic({
+        "mechanic_id": "m1", "skill": "flat_tyre", "lat": 28.4595, "lng": 77.0266,
+        "online": True, "rating": 4.6,
+    })
+
+    calls = []
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                msg = SimpleNamespace(content=None, tool_calls=[
+                    _tool_call("c1", "request_mechanic", {"skill": "flat_tyre"})
+                ])
+            else:
+                msg = SimpleNamespace(content="A mechanic has been offered your job.", tool_calls=None)
+            return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(completions=FakeCompletions())
+    )
+    monkeypatch.setattr(settings, "AI_PROVIDER", "local-agent")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(ai_service, "_client", lambda: fake_client)
+
+    reply = ai_service.groq_chat(
+        [{"role": "user", "content": "I need a mechanic, flat tyre near Sector 75"}],
+        session_id="sess-agent",
+    )
+
+    assert reply == "A mechanic has been offered your job."
+    assert calls[0]["tools"], "agent must send tool schemas"
+    # Second model call saw the tool result (job created, no token leaked).
+    tool_msgs = [m for m in calls[1]["messages"] if m.get("role") == "tool"]
+    assert tool_msgs, "tool result must be fed back to the model"
+    result = json.loads(tool_msgs[0]["content"])
+    assert result["status"] == "OFFERED"
+    assert result["demo_location"] is True
+    assert "token" not in json.dumps(result.get("offer") or {})
+    reset_service()
+
+
+@pytest.mark.asyncio
+async def test_chat_mechanic_intent_uses_local_agent(client, monkeypatch):
+    from unittest.mock import patch
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "local-agent")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+    with patch.object(ai_service, "groq_chat", return_value="Mechanic requested.") as mocked:
+        r = await client.post("/api/chat/", json={
+            "message": "I need a mechanic for my flat tyre near Sector 75",
+        })
+    assert r.status_code == 200, r.text
+    assert r.json()["ai_used"] is True
+    assert r.json()["reply"] == "Mechanic requested."
+    assert mocked.called

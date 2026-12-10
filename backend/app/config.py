@@ -32,9 +32,10 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     GROQ_TIMEOUT_S: float = 20.0
 
-    # AI provider: "groq" (default), "bedrock" (Converse API), or
-    # "bedrock-agent" (Bedrock Agent with Lambda tool actions; structured
-    # diagnosis still uses Converse). Bedrock uses IAM credentials, no key.
+    # AI provider: "groq" (default), "bedrock" (Converse API), "bedrock-agent"
+    # (Bedrock Agent + Lambda tools), or "local-agent" (Groq tool-calling loop
+    # over the same dispatch tools — hands-on demo without AWS).
+    # Bedrock uses IAM credentials, no key.
     AI_PROVIDER: str = "groq"
     BEDROCK_MODEL_ID: str = "apac.amazon.nova-lite-v1:0"
     BEDROCK_AGENT_ID: str = ""

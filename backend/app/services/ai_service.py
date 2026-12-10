@@ -50,6 +50,8 @@ def is_configured() -> bool:
         return True  # IAM credentials; boto3 import is checked at call time
     if p == "bedrock-agent":
         return bool(getattr(settings, "BEDROCK_AGENT_ID", ""))
+    if p == "local-agent":
+        return bool(getattr(settings, "GROQ_API_KEY", ""))
     return bool(getattr(settings, "GROQ_API_KEY", ""))
 
 
@@ -127,6 +129,120 @@ def _client():
     return Groq(api_key=settings.GROQ_API_KEY, timeout=settings.GROQ_TIMEOUT_S)
 
 
+AGENT_SYSTEM = SYSTEM_MECHANIC + (
+    " You can call tools to request a nearby mechanic and check job status. "
+    "When the driver asks for a mechanic, call request_mechanic. If they give "
+    "an area or landmark but no coordinates, use the demo coordinates "
+    "28.4595, 77.0266 (Sector 75, Gurugram) and say it is the demo area. "
+    "Never claim a mechanic is coming unless the tool returned an offer."
+)
+
+_AGENT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "request_mechanic",
+            "description": "Create a roadside-assistance job and offer it to the nearest online mechanic with the needed skill.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "skill": {"type": "string", "description": "battery_jumpstart|flat_tyre|towing|fuel_delivery|key_lockout|general_repair|inspection"},
+                    "lat": {"type": "number"},
+                    "lng": {"type": "number"},
+                },
+                "required": ["skill"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_job_status",
+            "description": "Get the current status of a mechanic job by job_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {"job_id": {"type": "string"}},
+                "required": ["job_id"],
+            },
+        },
+    },
+]
+
+
+def _execute_agent_tool(name: str, args: dict, session_id: str | None) -> dict:
+    """Run one agent tool against the Phase 3 dispatch service (in-process)."""
+    from app.constants import SERVICE_TYPES
+    from app.dispatch.runtime import get_service
+    from app.dispatch.views import job_out, offer_out
+
+    service = get_service()
+    if name == "request_mechanic":
+        skill = args.get("skill") if args.get("skill") in SERVICE_TYPES else "general_repair"
+        demo = False
+        try:
+            lat, lng = float(args["lat"]), float(args["lng"])
+        except (KeyError, TypeError, ValueError):
+            lat, lng, demo = 28.4595, 77.0266, True  # Sector 75 demo area
+        job = service.create_job(session_id=session_id, skill=skill, lat=lat, lng=lng)
+        job, offer = service.request(job["job_id"])
+        out = job_out(job)
+        out["offer"] = offer_out(offer, with_token=False) if offer else None
+        out["demo_location"] = demo
+        return out
+    if name == "get_job_status":
+        job = service.get_job(str(args.get("job_id") or ""))
+        out = job_out(job)
+        offer = service.store.get_offer(job["current_offer_id"]) if job.get("current_offer_id") else None
+        out["offer"] = offer_out(offer, with_token=False) if offer else None
+        return out
+    return {"error": f"Unknown tool: {name}"}
+
+
+def _groq_agent_chat(masked: list, session_id: str | None) -> str:
+    """Groq tool-calling loop (max 3 tool rounds) over the dispatch tools."""
+    client = _client()
+    convo: list[dict] = [{"role": "system", "content": AGENT_SYSTEM}] + list(masked)
+    for _ in range(3):
+        resp = client.chat.completions.create(
+            model=settings.GROQ_MODEL,
+            messages=convo,
+            max_tokens=400,
+            temperature=0.4,
+            tools=_AGENT_TOOLS,
+            tool_choice="auto",
+        )
+        msg = resp.choices[0].message
+        tool_calls = getattr(msg, "tool_calls", None) or []
+        if not tool_calls:
+            text = (msg.content or "").strip()
+            if not text:
+                raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
+            return sanitize_llm_output(text)
+        convo.append({
+            "role": "assistant",
+            "content": msg.content or "",
+            "tool_calls": [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+                }
+                for tc in tool_calls
+            ],
+        })
+        for tc in tool_calls:
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            try:
+                result = _execute_agent_tool(tc.function.name, args, session_id)
+            except Exception as exc:  # tool errors go back to the model, honestly
+                result = {"error": str(getattr(exc, "message", "tool failed"))}
+            convo.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
+    raise AIServiceError("AI service is temporarily unavailable.", kind="provider_error")
+
+
 def groq_chat(messages: list, max_tokens: int = 400, session_id: str | None = None) -> str:
     """Free-form assistant reply for nuanced cases. Caller must validate input first.
 
@@ -136,6 +252,13 @@ def groq_chat(messages: list, max_tokens: int = 400, session_id: str | None = No
     """
     masked = mask_messages(messages)
     p = provider()
+    if p == "local-agent":
+        try:
+            return _groq_agent_chat(masked, session_id)
+        except AIServiceError:
+            raise
+        except Exception as e:
+            raise _map_error(e, "Local agent chat") from e
     if p in ("bedrock", "bedrock-agent"):
         try:
             if p == "bedrock-agent":
