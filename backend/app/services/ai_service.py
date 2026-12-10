@@ -1,8 +1,15 @@
-"""Isolated Groq integration. All AI calls go through this module only.
+"""Isolated AI provider integration. All AI calls go through this module only.
+
+Providers (``AI_PROVIDER``):
+- ``groq`` (default): Groq chat completions.
+- ``bedrock``: Amazon Bedrock Converse API (IAM auth, no API key).
+- ``bedrock-agent``: Bedrock Agent for free-form chat (tools = Lambda action
+  group, see ``backend/lambdas/agent_actions.py``); structured diagnosis
+  still uses Converse because agents return free text.
 
 Provides:
 - is_configured()
-- groq_chat(messages, ...) -> str  (with timeout/rate-limit/error mapping)
+- groq_chat(messages, ...) -> str  (name kept for existing callers/tests)
 - groq_structured_diagnosis(context) -> dict | raises AIServiceError
 
 Never raises raw SDK errors to views; always AIServiceError with safe message.
@@ -33,8 +40,79 @@ class AIServiceError(Exception):
         self.kind = kind  # missing_key|timeout|rate_limit|invalid_response|provider_error
 
 
+def provider() -> str:
+    return (getattr(settings, "AI_PROVIDER", "groq") or "groq").lower()
+
+
 def is_configured() -> bool:
+    p = provider()
+    if p == "bedrock":
+        return True  # IAM credentials; boto3 import is checked at call time
+    if p == "bedrock-agent":
+        return bool(getattr(settings, "BEDROCK_AGENT_ID", ""))
     return bool(getattr(settings, "GROQ_API_KEY", ""))
+
+
+def _map_error(e: Exception, what: str) -> AIServiceError:
+    msg = str(e).lower()
+    if "throttl" in msg or "rate" in msg or "429" in msg or "rate_limit" in msg:
+        return AIServiceError("AI service is busy. Please try again shortly.", kind="rate_limit")
+    if "timeout" in msg or "timed out" in msg:
+        return AIServiceError("AI service timed out. Please try again.", kind="timeout")
+    logger.warning("%s error: %s", what, type(e).__name__)
+    return AIServiceError("AI service is temporarily unavailable.", kind="provider_error")
+
+
+def _bedrock_client():
+    try:
+        import boto3
+    except ImportError as e:  # pragma: no cover
+        raise AIServiceError("AI provider library unavailable.", kind="provider_error") from e
+    return boto3.client("bedrock-runtime", region_name=settings.AWS_REGION)
+
+
+def _converse_text(messages: list, max_tokens: int, temperature: float) -> str:
+    """One Bedrock Converse call. ``messages`` are already PII-masked."""
+    client = _bedrock_client()
+    convo = [
+        {"role": "assistant" if m.get("role") == "assistant" else "user",
+         "content": [{"text": str(m.get("content") or "")}]}
+        for m in messages
+        if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()
+    ]
+    if not convo:
+        raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
+    resp = client.converse(
+        modelId=settings.BEDROCK_MODEL_ID,
+        system=[{"text": SYSTEM_MECHANIC}],
+        messages=convo,
+        inferenceConfig={"maxTokens": int(max_tokens), "temperature": temperature},
+    )
+    parts = resp.get("outputMessage", {}).get("content", [])
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+    if not text:
+        raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
+    return sanitize_llm_output(text)
+
+
+def _agent_text(prompt: str, session_id: str | None) -> str:
+    """One Bedrock Agent invocation; joins the streamed completion chunks."""
+    client = _bedrock_client()
+    resp = client.invoke_agent(
+        agentId=settings.BEDROCK_AGENT_ID,
+        agentAliasId=settings.BEDROCK_AGENT_ALIAS_ID,
+        sessionId=(session_id or "instant-mechanic")[:100],
+        inputText=prompt,
+    )
+    chunks: list[str] = []
+    for event in resp.get("completion", []):
+        chunk = event.get("chunk") or {}
+        raw = chunk.get("bytes") or b""
+        chunks.append(raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw))
+    text = "".join(chunks).strip()
+    if not text:
+        raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
+    return sanitize_llm_output(text)
 
 
 def _client():
@@ -49,12 +127,29 @@ def _client():
     return Groq(api_key=settings.GROQ_API_KEY, timeout=settings.GROQ_TIMEOUT_S)
 
 
-def groq_chat(messages: list, max_tokens: int = 400) -> str:
+def groq_chat(messages: list, max_tokens: int = 400, session_id: str | None = None) -> str:
     """Free-form assistant reply for nuanced cases. Caller must validate input first.
 
     User/assistant turns are PII-masked before they leave the process, and the
     reply is stripped of HTML/script content before it is returned.
+    Dispatches to Groq, Bedrock Converse, or a Bedrock Agent by AI_PROVIDER.
     """
+    masked = mask_messages(messages)
+    p = provider()
+    if p in ("bedrock", "bedrock-agent"):
+        try:
+            if p == "bedrock-agent":
+                prompt = "\n".join(
+                    str(m.get("content") or "") for m in masked if m.get("role") == "user"
+                ).strip()
+                if not prompt:
+                    raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
+                return _agent_text(prompt, session_id)
+            return _converse_text(masked, max_tokens, 0.4)
+        except AIServiceError:
+            raise
+        except Exception as e:
+            raise _map_error(e, "Bedrock chat") from e
     client = _client()
     try:
         resp = client.chat.completions.create(
@@ -88,6 +183,21 @@ DIAGNOSIS_SCHEMA_HINT = """Return ONLY valid JSON with keys:
 
 
 def groq_structured_diagnosis(symptom_text: str, vehicle: str = "") -> dict:
+    if provider() in ("bedrock", "bedrock-agent"):
+        # Agents return free text; structured JSON always goes through Converse.
+        safe_symptoms = mask_pii(symptom_text)[:4000]
+        safe_vehicle = mask_pii(vehicle)
+        prompt = (
+            f"Vehicle: {safe_vehicle or 'unknown'}\nSymptoms & history:\n{safe_symptoms}\n\n"
+            + DIAGNOSIS_SCHEMA_HINT
+        )
+        try:
+            raw = _converse_text([{"role": "user", "content": prompt}], 800, 0.3)
+            return parse_diagnosis_json(raw)
+        except AIServiceError:
+            raise
+        except Exception as e:
+            raise _map_error(e, "Bedrock diagnosis") from e
     client = _client()
     # Mask PII in the symptom narrative and the vehicle string before the call.
     safe_symptoms = mask_pii(symptom_text)[:4000]

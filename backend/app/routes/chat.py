@@ -144,6 +144,7 @@ async def chat(
                         ai_service.groq_chat,
                         [{"role": "user", "content": prompt}],
                         max_tokens=min(200, routing.max_tokens),
+                        session_id=str(session.id),
                     )
                 else:
                     ai_reply = ""

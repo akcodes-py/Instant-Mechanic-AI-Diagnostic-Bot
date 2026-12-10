@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     GROQ_TIMEOUT_S: float = 20.0
 
+    # AI provider: "groq" (default), "bedrock" (Converse API), or
+    # "bedrock-agent" (Bedrock Agent with Lambda tool actions; structured
+    # diagnosis still uses Converse). Bedrock uses IAM credentials, no key.
+    AI_PROVIDER: str = "groq"
+    BEDROCK_MODEL_ID: str = "apac.amazon.nova-lite-v1:0"
+    BEDROCK_AGENT_ID: str = ""
+    BEDROCK_AGENT_ALIAS_ID: str = "TSTALIASID"
+
     MAX_IMAGE_MB: float = 10.0
     MAX_AUDIO_MB: float = 15.0
     MAX_VIDEO_MB: float = 50.0

@@ -44,9 +44,13 @@ The worker role needs `sqs:ReceiveMessage`, `DeleteMessage`,
 
 ## What is deliberately not here
 
-- **No Lambda functions.** `backend/lambdas/api_handler.py` and
+- **No API/worker Lambdas yet.** `backend/lambdas/api_handler.py` and
   `backend/lambdas/offer_worker.py` are written and tested; the compute stack
-  belongs with the API hosting decision.
+  belongs with the API hosting decision. The Bedrock Agent actions Lambda
+  (`AgentActionsFunction`, from `backend/lambdas/agent_actions.py`) **is**
+  included — provision the agent itself with
+  `python ../backend/scripts/create_bedrock_agent.py` after setting
+  `BEDROCK_AGENT_LAMBDA_ARN` from the stack outputs.
 - **No geo index.** `find_mechanics` scans the (small) mechanics table and
   sorts by haversine in Python. PostGIS or DynamoDB geohashing replaces it when
   the fleet outgrows a scan.

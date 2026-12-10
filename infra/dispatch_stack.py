@@ -1,5 +1,5 @@
 """Phase 3 AWS infrastructure: three DynamoDB tables, the offer-timer queue
-and its dead-letter queue.
+and its dead-letter queue, plus the Bedrock Agent action-group Lambda.
 
 Deploy with:
 
@@ -8,18 +8,29 @@ Deploy with:
     cdk bootstrap          # once per account/region
     cdk deploy
 
-Nothing here provisions compute yet - Phase 0/1 decide App Runner vs Lambda.
+Then provision the Bedrock Agent itself (needs the Lambda ARN output):
+
+    set BEDROCK_AGENT_LAMBDA_ARN=<AgentActionsFunctionArn output>
+    python ../backend/scripts/create_bedrock_agent.py
+
+API hosting (App Runner vs Lambda+Mangum) is still a Phase 0/1 decision.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import aws_cdk as cdk
 from aws_cdk import (
     Duration,
     RemovalPolicy,
     aws_dynamodb as dynamodb,
+    aws_lambda as lambda_,
+    aws_logs as logs,
     aws_sqs as sqs,
 )
 from constructs import Construct
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 
 
 class DispatchStack(cdk.Stack):
@@ -101,7 +112,38 @@ class DispatchStack(cdk.Stack):
             ),
         )
 
+        # Bedrock Agent tool actions (request_mechanic / get_job_status).
+        # Asset root is backend/ so `app.dispatch` and `lambdas` import as-is.
+        self.agent_actions = lambda_.Function(
+            self,
+            "AgentActionsFunction",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler="lambdas.agent_actions.handler",
+            code=lambda_.Code.from_asset(
+                str(BACKEND_DIR),
+                exclude=["app/tests", "app/tests/**", "scripts", "scripts/**", "**/__pycache__/**"],
+            ),
+            timeout=Duration.seconds(30),
+            memory_size=512,
+            log_retention=logs.RetentionDays.ONE_MONTH,
+            environment={
+                "DISPATCH_BACKEND": "dynamodb",
+                # AWS_REGION is reserved by the Lambda runtime (auto-set).
+                "JOBS_TABLE": self.jobs_table.table_name,
+                "OFFERS_TABLE": self.offers_table.table_name,
+                "MECHANICS_TABLE": self.mechanics_table.table_name,
+                "OFFER_TIMER_QUEUE_URL": self.offer_timers.queue_url,
+                # Signing secret is injected at deploy time via context/env;
+                # empty keeps local synth working (agent never mints tokens).
+                "DISPATCH_SIGNING_SECRET": self.node.try_get_context("signing_secret") or "",
+            },
+        )
+        for table in (self.jobs_table, self.offers_table, self.mechanics_table):
+            table.grant_read_write_data(self.agent_actions)
+        self.offer_timers.grant_send_messages(self.agent_actions)
+
         cdk.CfnOutput(self, "JobsTableName", value=self.jobs_table.table_name)
         cdk.CfnOutput(self, "OffersTableName", value=self.offers_table.table_name)
         cdk.CfnOutput(self, "MechanicsTableName", value=self.mechanics_table.table_name)
         cdk.CfnOutput(self, "OfferTimerQueueUrl", value=self.offer_timers.queue_url)
+        cdk.CfnOutput(self, "AgentActionsFunctionArn", value=self.agent_actions.function_arn)

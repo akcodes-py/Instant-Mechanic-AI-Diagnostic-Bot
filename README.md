@@ -107,6 +107,10 @@ candidates exhausted             → NO_MECHANIC_FOUND (honest terminal state)
 - Two backends, one protocol: `InMemoryStore` for local/tests, `DynamoDBStore` for AWS. The offer timer is an SQS delayed message — DynamoDB TTL is cleanup only, never the expiry mechanism.
 - Mechanic accept page (`/offer/<offer_id>?mechanic_id=&token=`) and driver status polling in the chatbot are built; masked calling, live map/WebSocket, payments and Cognito login are not.
 
+### Bedrock agent (optional provider)
+
+Set `AI_PROVIDER=bedrock-agent` and the chat path talks to a **Bedrock Agent** instead of Groq. The agent's tools are Lambda actions (`backend/lambdas/agent_actions.py`): `request_mechanic` (create job + start cascade) and `get_job_status`. Safety stays outside the agent — triage rules, the injection guard and the unsafe-symptom override still run in FastAPI first; the agent only converses and calls tools. Structured diagnosis always uses the Bedrock Converse API (agents return free text). Provision with `cd infra && cdk deploy`, then `python backend/scripts/create_bedrock_agent.py` (see `infra/README.md`). Default provider remains `groq`; Bedrock needs IAM credentials, model access (Anthropic use-case form for Claude models) and quota.
+
 ### Service endpoints
 
 | Method & path | Purpose |
@@ -166,6 +170,9 @@ Source of truth: `backend/app/config.py` + `.env.example`.
 | `MEDIA_ROOT` | `./media` | Compose uses `/data/media` |
 | `CORS_ORIGINS` | localhost:5173, 127.0.0.1:5173 | `CORS_ALLOW_ALL` is debug-only |
 | `GROQ_API_KEY` | empty | server-side only; empty = deterministic mode |
+| `AI_PROVIDER` | `groq` | `groq` \| `bedrock` (Converse) \| `bedrock-agent` (Bedrock Agent + Lambda tools); structured diagnosis always uses Converse |
+| `BEDROCK_MODEL_ID` | `apac.amazon.nova-lite-v1:0` | Bedrock model / inference profile for Converse + agent |
+| `BEDROCK_AGENT_ID` / `BEDROCK_AGENT_ALIAS_ID` | empty / `TSTALIASID` | from `backend/scripts/create_bedrock_agent.py` |
 | `GROQ_MODEL` / `GROQ_TIMEOUT_S` | `llama-3.3-70b-versatile` / `20` | provider model and timeout |
 | `MAX_IMAGE_MB` / `MAX_AUDIO_MB` / `MAX_VIDEO_MB` | `10` / `15` / `50` | upload size limits |
 | `MAX_VISION_IMAGE_MB` | `5` | vision-path image cap (stricter than `MAX_IMAGE_MB`) |
