@@ -92,3 +92,13 @@ body:has(.theme-light) {
   border-color: #cbd5e1;
 }
 .theme-light input::placeholder { color: #94a3b8; }
+
+/* Gentle idle bob for the hero sedan (disabled for reduced-motion users) */
+@keyframes im-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.car-bob { animation: im-bob 3s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .car-bob { animation: none; }
+}

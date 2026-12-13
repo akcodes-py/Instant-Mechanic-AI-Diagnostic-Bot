@@ -10,7 +10,7 @@ export function Header({ go, onBook, theme, onToggleTheme }: { go: (p: Page) => 
     <header className="sticky top-0 z-40 border-b border-white/10 bg-black/85 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3">
         <button onClick={() => go('home')} aria-label="Instant Mechanic home" className="flex items-center gap-2 text-left">
-          <img src="/favicon.svg" alt="Instant Mechanic logo — wrench and wheel" className="h-8 w-8" />
+          <img src="/favicon.svg" alt="Instant Mechanic logo · wrench and wheel" className="h-8 w-8" />
           <span className="leading-tight">
             <span className="block text-base font-extrabold tracking-tight text-white">Instant Mechanic</span>
             <span className="block text-[11px] font-medium text-amber-300">India's Car Care Platform</span>
@@ -47,7 +47,7 @@ export function Header({ go, onBook, theme, onToggleTheme }: { go: (p: Page) => 
               <a href={CONTACT.phoneHref} className="rounded-lg bg-amber-400 px-3 py-2 text-center text-sm font-extrabold text-black">📞 Call Now</a>
               <a href={CONTACT.whatsapp} target="_blank" rel="noreferrer" className="rounded-lg border border-emerald-400/50 px-3 py-2 text-center text-sm font-bold text-emerald-300">💬 WhatsApp</a>
             </div>
-            <button onClick={() => { setOpen(false); onBook(); }} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold">🤖 Try AI Diagnosis — Free</button>
+            <button onClick={() => { setOpen(false); onBook(); }} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold">🤖 Try AI Diagnosis · Free</button>
             {onToggleTheme && (
               <button onClick={onToggleTheme} aria-pressed={theme === 'light'} className="min-h-11 rounded-lg border border-white/15 px-3 py-2 text-left text-sm font-bold text-white">
                 {theme === 'light' ? '🌙 Dark mode' : '☀️ White mode'}
@@ -79,13 +79,13 @@ export function Hero({ onDiagnose }: { onDiagnose: () => void }) {
         <span aria-hidden="true">●</span> Live Now · Delhi NCR · 24×7
       </p>
       <h1 className="max-w-3xl text-3xl font-extrabold leading-tight tracking-tight text-white md:text-5xl">
-        गाड़ी खराब, मेकैनिक तैयार — <span className="text-amber-300">Car broken, mechanic ready.</span>
+        गाड़ी खराब, मेकैनिक तैयार · <span className="text-amber-300">Car broken, mechanic ready.</span>
       </h1>
       <p className="mt-3 max-w-2xl text-base text-neutral-300 md:text-lg">
         Your car deserves expert care, not a gamble. 20-minute roadside assistance, AI-led diagnosis you approve, and transparent bills. Pay only after you're satisfied.
       </p>
       <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-        <button onClick={onDiagnose} className="rounded-xl bg-amber-400 px-5 py-3 text-base font-extrabold text-black hover:bg-amber-300">🤖 Try AI Diagnosis — Free</button>
+        <button onClick={onDiagnose} className="rounded-xl bg-amber-400 px-5 py-3 text-base font-extrabold text-black hover:bg-amber-300">🤖 Try AI Diagnosis · Free</button>
         <a href={CONTACT.phoneHref} className="rounded-xl border border-amber-400/50 px-5 py-3 text-center text-base font-extrabold text-amber-300 hover:bg-amber-400/10">📞 Call {CONTACT.phoneDisplay}</a>
       </div>
       <CarShowcase />
@@ -104,7 +104,7 @@ export function Hero({ onDiagnose }: { onDiagnose: () => void }) {
 
 export function Pillars() {
   const items = [
-    { n: '01', t: 'The Core: 20-min mechanic anywhere', d: 'On-board parts and instant dispatch across Delhi NCR corridors. One tap — call or WhatsApp your live location.' },
+    { n: '01', t: 'The Core: 20-min mechanic anywhere', d: 'On-board parts and instant dispatch across Delhi NCR corridors. One tap · call or WhatsApp your live location.' },
     { n: '02', t: 'The Guarantee: 24×7 availability', d: '365 days, including nights and highways. Stranded at midnight on NH-48? We stay on the line till help arrives.' },
     { n: '03', t: 'The Standard: trusted garage, transparent bills', d: 'KYC-verified mechanics, AI diagnosis-led estimates, and bill approval before you pay. No roadside scams.' },
   ];
@@ -127,7 +127,7 @@ export function Pillars() {
 export function RSAGrid() {
   const services = [
     { icon: '⚡', t: 'Battery Jumpstart', d: 'Dead battery? On-spot jumpstart and battery health check.' },
-    { icon: '🛞', t: 'Flat Tyre', d: 'Puncture and stepney change at your location — stay clear of traffic.' },
+    { icon: '🛞', t: 'Flat Tyre', d: 'Puncture and stepney change at your location · stay clear of traffic.' },
     { icon: '🚛', t: 'Towing', d: 'Safe flatbed towing for breakdowns, overheating and accidents.' },
     { icon: '⛽', t: 'Fuel Delivery', d: 'Out of fuel? We deliver petrol/diesel to your safe parking spot.' },
     { icon: '🔑', t: 'Key Lockout', d: 'Locked out or lost keys? Non-destructive entry assistance.' },
@@ -135,7 +135,7 @@ export function RSAGrid() {
   return (
     <section id="services" className="mx-auto max-w-6xl scroll-mt-24 px-4 py-8" aria-labelledby="rsa-h">
       <h2 id="rsa-h" className="text-xl font-extrabold text-white md:text-2xl">On-demand roadside assistance</h2>
-      <p className="mt-1 text-sm text-neutral-400">Tap to call — no long forms when you're stranded.</p>
+      <p className="mt-1 text-sm text-neutral-400">Tap to call · no long forms when you're stranded.</p>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {services.map((s) => (
           <article key={s.t} className="glass rounded-2xl p-4">
@@ -145,7 +145,7 @@ export function RSAGrid() {
           </article>
         ))}
       </div>
-      <a href={CONTACT.phoneHref} className="mt-4 inline-block rounded-xl bg-amber-400 px-5 py-3 font-extrabold text-black hover:bg-amber-300">Call for Help Now — {CONTACT.phoneDisplay}</a>
+      <a href={CONTACT.phoneHref} className="mt-4 inline-block rounded-xl bg-amber-400 px-5 py-3 font-extrabold text-black hover:bg-amber-300">Call for Help Now · {CONTACT.phoneDisplay}</a>
     </section>
   );
 }
@@ -155,7 +155,7 @@ export function Membership() {
     <section id="membership" className="mx-auto max-w-6xl scroll-mt-24 px-4 py-8" aria-labelledby="mem-h">
       <div className="glass rounded-2xl p-6 md:p-8">
         <p className="inline-block rounded-full bg-amber-400 px-3 py-1 text-xs font-extrabold text-black">✦ Best Value</p>
-        <h2 id="mem-h" className="mt-2 text-xl font-extrabold text-white md:text-2xl">Annual Car Care Membership — ₹1,599/year</h2>
+        <h2 id="mem-h" className="mt-2 text-xl font-extrabold text-white md:text-2xl">Annual Car Care Membership · ₹1,599/year</h2>
         <p className="mt-1 text-sm text-neutral-300">That's just ~₹125/month. Priority help, free inspection, and repair discounts.</p>
         <ul className="mt-4 grid gap-2 text-sm text-neutral-200 md:grid-cols-2">
           {['Unlimited emergency call-outs (service charges apply per visit)', 'Priority queue jump in peak hours', '1 free 40-point inspection', '20% garage repair discount', 'Digital service logbook'].map((x) => (
@@ -180,7 +180,7 @@ export function Steps() {
   ];
   return (
     <section className="mx-auto max-w-6xl px-4 py-8" aria-labelledby="steps-h">
-      <h2 id="steps-h" className="text-xl font-extrabold text-white md:text-2xl">How it works — 4 steps</h2>
+      <h2 id="steps-h" className="text-xl font-extrabold text-white md:text-2xl">How it works · 4 steps</h2>
       <ol className="mt-4 grid gap-3 md:grid-cols-4">
         {steps.map(([icon, t, d], i) => (
           <li key={t} className="glass rounded-2xl p-4">
@@ -198,11 +198,11 @@ export function Steps() {
 export function Trust() {
   const quotes = [
     ['Gurugram', 'Night towing on NH-48 was quick and the bill matched the estimate.'],
-    ['Noida', 'Battery died near Vatika Business Park — jumpstart in about 20 minutes.'],
+    ['Noida', 'Battery died near Vatika Business Park · jumpstart in about 20 minutes.'],
     ['Faridabad', 'Flat tyre fixed on the spot. Mechanic shared ID on WhatsApp first.'],
     ['Delhi', 'As a solo driver at night, KYC verification and live tracking helped me feel safe.'],
     ['Ghaziabad', 'Post-accident towing with zero bill shock. Approved everything on phone.'],
-    ['DLF Phase 2', 'Annual member — one inspection plus a discount already covered the fee.'],
+    ['DLF Phase 2', 'Annual member · one inspection plus a discount already covered the fee.'],
   ];
   return (
     <section className="mx-auto max-w-6xl px-4 py-8" aria-labelledby="trust-h">
@@ -212,7 +212,7 @@ export function Trust() {
         {quotes.map(([place, q]) => (
           <figure key={place} className="glass rounded-2xl p-4">
             <blockquote className="text-sm text-neutral-200">“{q}”</blockquote>
-            <figcaption className="mt-2 text-xs font-bold text-amber-300">— {place}</figcaption>
+            <figcaption className="mt-2 text-xs font-bold text-amber-300">· {place}</figcaption>
           </figure>
         ))}
       </div>
@@ -225,7 +225,7 @@ export function Coverage() {
   return (
     <section id="coverage" className="mx-auto max-w-6xl scroll-mt-24 px-4 py-8" aria-labelledby="cov-h">
       <h2 id="cov-h" className="text-xl font-extrabold text-white md:text-2xl">Service coverage</h2>
-      <p className="mt-1 text-sm text-neutral-400">Active across Delhi NCR. Expanding to more Indian cities — city list below is current coverage, not a launch promise.</p>
+      <p className="mt-1 text-sm text-neutral-400">Active across Delhi NCR. Expanding to more Indian cities · city list below is current coverage, not a launch promise.</p>
       <ul className="mt-3 flex flex-wrap gap-2">
         {areas.map((a) => (
           <li key={a} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-neutral-200">{a}</li>
@@ -299,7 +299,7 @@ export function Legal({ page, go }: { page: Page; go: (p: Page) => void }) {
       <button onClick={() => go('home')} className="mb-4 rounded-lg border border-white/15 px-3 py-2 text-sm font-bold">← Back to home</button>
       <h1 className="text-2xl font-extrabold text-white">{title}</h1>
       <div className="prose-sm mt-4 space-y-3 text-sm leading-relaxed text-neutral-300">{body}</div>
-      <p className="mt-6 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">Legal draft for owner review — not a substitute for counsel. Contact {CONTACT.email} for corrections.</p>
+      <p className="mt-6 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">Legal draft for owner review · not a substitute for counsel. Contact {CONTACT.email} for corrections.</p>
     </main>
   );
   if (page === 'privacy') return wrap('Privacy Policy', <>

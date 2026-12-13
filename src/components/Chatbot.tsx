@@ -26,7 +26,7 @@ function getPosition(): Promise<{ lat: number; lng: number; demo: boolean }> {
 }
 
 function jobStatusText(job: Job): string {
-  if (job.status === 'ACCEPTED') return 'A mechanic accepted your job. They will contact you shortly — call us if you do not hear within a few minutes.';
+  if (job.status === 'ACCEPTED') return 'A mechanic accepted your job. They will contact you shortly · call us if you do not hear within a few minutes.';
   if (job.status === 'NO_MECHANIC_FOUND') return 'No nearby mechanic with this skill is online right now. Call us and we will arrange help.';
   if (job.status === 'OFFERED') return `Waiting for a nearby mechanic to accept… (${job.candidates} candidate${job.candidates === 1 ? '' : 's'} in reach)`;
   return 'Finding nearby mechanics…';
@@ -105,7 +105,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
       setSession(r.session_id);
       try { localStorage.setItem('im-session', r.session_id); } catch { /* noop */ }
       setMsgs((m) => [...m, { role: 'assistant', content: r.reply, ai: r.ai_used }]);
-      if (r.action === 'ready') setSuccess('I have enough detail — tap “Get diagnosis” when ready.');
+      if (r.action === 'ready') setSuccess('I have enough detail · tap “Get diagnosis” when ready.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong. Call +91 6392077642 for urgent help.');
     } finally { setLoading(false); }
@@ -134,7 +134,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
     } else setPreview(null);
     try {
       const r = await api.upload(session, f, setUploadPct);
-      setMsgs((m) => [...m, { role: 'user', content: `[Uploaded ${r.kind} — ${f.name}]` }, { role: 'assistant', content: r.note }]);
+      setMsgs((m) => [...m, { role: 'user', content: `[Uploaded ${r.kind} · ${f.name}]` }, { role: 'assistant', content: r.note }]);
       setSuccess('File received and linked to your session.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed.');
@@ -149,7 +149,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
     setLoading(true); setError('');
     try {
       const b = await api.book({ session_id: session, diagnosis_id: diag?.id, ...booking, website: '' });
-      setBookingDone(`Booking confirmed — ID ${b.id}. ${b.message || ''}`);
+      setBookingDone(`Booking confirmed · ID ${b.id}. ${b.message || ''}`);
       setBookingId(b.id);
       setSuccess('Booking created successfully.');
     } catch (err) {
@@ -179,7 +179,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
     setError('');
     try {
       const b = await api.booking(lookupId.trim());
-      setBookingDone(`Found booking ${b.id} — ${b.service_type}, ${b.status}, ${b.location}.`);
+      setBookingDone(`Found booking ${b.id} · ${b.service_type}, ${b.status}, ${b.location}.`);
     } catch {
       setError('Booking not found. Check the ID and try again.');
     }
@@ -190,7 +190,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
       <div className="flex h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-white/10 bg-neutral-950 sm:h-[85vh] sm:rounded-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-black px-4 py-3">
           <div>
-            <p className="font-extrabold text-white">🤖 IM Buddy — AI Car Mechanic</p>
+            <p className="font-extrabold text-white">🤖 IM Buddy · AI Car Mechanic</p>
             <p className="text-xs text-neutral-400">Preliminary help only · Emergencies: <a className="font-bold text-amber-300" href={CONTACT.phoneHref}>{CONTACT.phoneDisplay}</a></p>
           </div>
           <button onClick={onClose} aria-label="Close chatbot" className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold text-white">✕</button>
@@ -204,7 +204,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
         </div>
 
         <div className="border-b border-white/10 p-3">
-          <p className="mb-2 text-xs font-bold text-neutral-400">Vehicle (optional but helps — no long form required)</p>
+          <p className="mb-2 text-xs font-bold text-neutral-400">Vehicle (optional but helps · no long form required)</p>
           <div className="grid grid-cols-3 gap-2">
             <input aria-label="Vehicle make" value={vehicle.vehicle_make} onChange={(e) => setVehicle({ ...vehicle, vehicle_make: e.target.value })} placeholder="Make (Maruti)" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
             <input aria-label="Vehicle model" value={vehicle.vehicle_model} onChange={(e) => setVehicle({ ...vehicle, vehicle_model: e.target.value })} placeholder="Model (Swift)" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
@@ -218,7 +218,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
               <p className="font-bold text-white">Namaste! Describe your car problem to begin.</p>
               <p className="mt-1">Try: “Swift 2019 petrol won't start, clicking sound” or “steam from bonnet, temp gauge high”.</p>
               <div className="mt-2 flex flex-wrap gap-1">
-                {["Won't start — clicking", 'Flat tyre on highway', 'Steam / overheating', 'Brake grinding noise'].map((s) => (
+                {["Won't start · clicking", 'Flat tyre on highway', 'Steam / overheating', 'Brake grinding noise'].map((s) => (
                   <button key={s} onClick={() => send(s)} className="rounded-full border border-amber-400/40 px-2 py-1 text-xs font-bold text-amber-300">{s}</button>
                 ))}
               </div>
@@ -252,7 +252,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
               <p className="mt-2 text-sm"><span className="font-bold text-white">Service: </span><span className="text-amber-300">{diag.recommended_service.replace(/_/g, ' ')}</span></p>
               {diag.drive_guidance && <p className="mt-1 text-sm text-neutral-200"><strong>Drive guidance:</strong> {diag.drive_guidance}</p>}
               {diag.safety_warning && <p className="mt-1 rounded-lg border border-red-500/40 bg-red-500/10 p-2 text-sm text-red-200"><strong>Safety:</strong> {diag.safety_warning}</p>}
-              <p className="mt-1 text-xs text-neutral-400">{diag.disclaimer || 'Preliminary remote assessment — not a confirmed inspection.'}</p>
+              <p className="mt-1 text-xs text-neutral-400">{diag.disclaimer || 'Preliminary remote assessment · not a confirmed inspection.'}</p>
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <button onClick={() => setShowBooking(true)} className="min-h-11 rounded-xl bg-amber-400 px-4 py-2.5 font-extrabold text-black">🧰 Book Mechanic</button>
                 <button onClick={requestMechanic} disabled={jobBusy || (!!job && !TERMINAL_JOB.includes(job.status))} className="min-h-11 rounded-xl border border-emerald-400/50 px-4 py-2.5 font-bold text-emerald-300 disabled:opacity-60">{jobBusy ? 'Finding mechanics…' : '📍 Request nearby mechanic'}</button>

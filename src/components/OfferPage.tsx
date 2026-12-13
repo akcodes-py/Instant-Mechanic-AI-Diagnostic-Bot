@@ -6,7 +6,7 @@ import { ApiError, CONTACT, Offer, api } from '../api';
  *
  * Deep link form: /offer/<offer_id>?mechanic_id=<id>&token=<hmac>
  * (also accepts /#/offer/<offer_id>?...). The token is bound to
- * (offer, mechanic, expiry) — see backend/app/dispatch/security.py.
+ * (offer, mechanic, expiry) · see backend/app/dispatch/security.py.
  * Without a link, a mechanic can enter their ID to list pending offers.
  */
 function parseLink(): { offerId: string; mechanicId: string; token: string } {
@@ -79,7 +79,7 @@ export default function OfferPage({ onHome }: { onHome: () => void }) {
     } catch (e) {
       const reason = e instanceof ApiError ? e.reason : undefined;
       const msg = e instanceof Error ? e.message : 'Action failed.';
-      const friendly = reason === 'expired' ? 'This offer expired — the job has moved to the next mechanic.'
+      const friendly = reason === 'expired' ? 'This offer expired · the job has moved to the next mechanic.'
         : reason === 'taken' ? 'Another mechanic accepted this job first.'
         : reason === 'not_pending' ? 'This offer is no longer open.'
         : msg;
@@ -92,7 +92,7 @@ export default function OfferPage({ onHome }: { onHome: () => void }) {
       <button onClick={onHome} className="mb-6 rounded-lg border border-white/15 px-3 py-2 text-sm font-bold text-white">← Instant Mechanic</button>
       <h1 id="offer-h" className="text-2xl font-extrabold text-white">🛠️ Mechanic offer</h1>
       <p className="mt-2 text-sm text-neutral-400">
-        Review the job below. Accepting is final — only one mechanic can win a job.
+        Review the job below. Accepting is final · only one mechanic can win a job.
         No driver phone number or exact address is shown here.
       </p>
 
@@ -141,7 +141,7 @@ export default function OfferPage({ onHome }: { onHome: () => void }) {
       {result && <p role="status" className="mt-4 rounded-xl border border-emerald-400/40 bg-emerald-400/10 p-3 text-sm text-emerald-200">{result}</p>}
 
       <p className="mt-6 text-xs text-neutral-500">
-        Need help? Call <a className="font-bold text-amber-300" href={CONTACT.phoneHref}>{CONTACT.phoneDisplay}</a>. Offers expire automatically if unanswered — declining is always safe.
+        Need help? Call <a className="font-bold text-amber-300" href={CONTACT.phoneHref}>{CONTACT.phoneDisplay}</a>. Offers expire automatically if unanswered · declining is always safe.
       </p>
     </main>
   );
