@@ -40,6 +40,28 @@ _SYSTEM_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Fabricated commercial claims a model must never make: invented prices and
+# guaranteed arrival times/outcomes. Prices are replaced with an honest
+# "estimate after inspection"; guarantee sentences are deleted.
+_PRICE_RE = re.compile(r"(₹|Rs\.?|INR|\$)\s?\d[\d,]*", re.IGNORECASE)
+_GUARANTEE_RE = re.compile(r"[^.!\n]*\bguarantee[ds]?\b[^.!\n]*[.!]?", re.IGNORECASE)
+_ETA_CLAIM_RE = re.compile(
+    r"\b(will|would|shall)\s+(reach|arrive)\b[^.!\n]*?\d+\s*(minutes?|mins?|hours?)\b",
+    re.IGNORECASE,
+)
+
+
+def scrub_fabricated_claims(text: str) -> tuple[str, int]:
+    """Remove invented prices and guaranteed ETAs/outcomes from model text."""
+    if not text:
+        return text, 0
+    cleaned, n_price = _PRICE_RE.subn("an estimate after inspection", str(text))
+    cleaned, n_eta = _ETA_CLAIM_RE.subn("will reach you as soon as possible", cleaned)
+    cleaned, n_guarantee = _GUARANTEE_RE.subn("", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+([.,])", r"\1", cleaned)
+    return cleaned, n_price + n_eta + n_guarantee
+
 
 @dataclass(frozen=True)
 class OutputGuardResult:
@@ -47,6 +69,7 @@ class OutputGuardResult:
     hazards: tuple[VisionLabel, ...]
     removed_unsafe_advice: int
     redacted_hidden_context: int
+    fabricated_claims: int = 0
 
 
 def hazards_from_text(text: str) -> set[VisionLabel]:
@@ -109,14 +132,24 @@ def apply_output_guard(
     active_hazards = set(hazards or ())
     removed = 0
     redacted = 0
+    fabricated = 0
 
     for key in ("summary", "drive_guidance", "safety_warning", "next_steps", "possible_causes"):
         if key in ("next_steps", "possible_causes"):
             result[key], hits = _scrub_list(result.get(key))
             removed += hits
+            cleaned_list: list[str] = []
+            for value in result[key]:
+                cleaned_value, claim_hits = scrub_fabricated_claims(value)
+                fabricated += claim_hits
+                if cleaned_value:
+                    cleaned_list.append(cleaned_value)
+            result[key] = cleaned_list
         else:
             result[key], hits = scrub_unsafe_advice(result.get(key, ""))
             removed += hits
+            result[key], hits = scrub_fabricated_claims(result[key])
+            fabricated += hits
         if isinstance(result[key], str):
             result[key], hits = scrub_hidden_context(result[key])
             redacted += hits
@@ -143,4 +176,5 @@ def apply_output_guard(
         tuple(sorted(active_hazards, key=lambda item: item.value)),
         removed,
         redacted,
+        fabricated,
     )

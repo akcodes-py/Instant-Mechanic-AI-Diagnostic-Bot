@@ -19,7 +19,9 @@ import json
 import logging
 import re
 from app.config import settings
+from app.security.output_safety import scrub_fabricated_claims
 from app.security.pii_masker import mask_messages, mask_pii, sanitize_llm_output
+from app.services.knowledge import knowledge_context
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,11 @@ def _bedrock_client():
     return boto3.client("bedrock-runtime", region_name=settings.AWS_REGION)
 
 
+def _finalize_reply(text: str) -> str:
+    """Sanitize HTML/scripts and strip fabricated prices/guaranteed ETAs."""
+    return scrub_fabricated_claims(sanitize_llm_output(text))[0]
+
+
 def _converse_text(messages: list, max_tokens: int, temperature: float) -> str:
     """One Bedrock Converse call. ``messages`` are already PII-masked."""
     client = _bedrock_client()
@@ -94,7 +101,7 @@ def _converse_text(messages: list, max_tokens: int, temperature: float) -> str:
     text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
     if not text:
         raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
-    return sanitize_llm_output(text)
+    return _finalize_reply(text)
 
 
 def _agent_text(prompt: str, session_id: str | None) -> str:
@@ -114,7 +121,7 @@ def _agent_text(prompt: str, session_id: str | None) -> str:
     text = "".join(chunks).strip()
     if not text:
         raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
-    return sanitize_llm_output(text)
+    return _finalize_reply(text)
 
 
 def _client():
@@ -217,7 +224,7 @@ def _groq_agent_chat(masked: list, session_id: str | None) -> str:
             text = (msg.content or "").strip()
             if not text:
                 raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
-            return sanitize_llm_output(text)
+            return _finalize_reply(text)
         convo.append({
             "role": "assistant",
             "content": msg.content or "",
@@ -285,7 +292,7 @@ def groq_chat(messages: list, max_tokens: int = 400, session_id: str | None = No
         text = (resp.choices[0].message.content or "").strip()
         if not text:
             raise AIServiceError("Empty response from AI provider.", kind="invalid_response")
-        return sanitize_llm_output(text)
+        return _finalize_reply(text)
     except AIServiceError:
         raise
     except Exception as e:
@@ -306,14 +313,16 @@ DIAGNOSIS_SCHEMA_HINT = """Return ONLY valid JSON with keys:
 
 
 def groq_structured_diagnosis(symptom_text: str, vehicle: str = "") -> dict:
+    # Mask PII, then ground the prompt with workshop knowledge-base notes.
+    safe_symptoms = mask_pii(symptom_text)[:4000]
+    safe_vehicle = mask_pii(vehicle)
+    prompt = (
+        f"Vehicle: {safe_vehicle or 'unknown'}\nSymptoms & history:\n{safe_symptoms}\n\n"
+        + knowledge_context(safe_symptoms)
+        + DIAGNOSIS_SCHEMA_HINT
+    )
     if provider() in ("bedrock", "bedrock-agent"):
         # Agents return free text; structured JSON always goes through Converse.
-        safe_symptoms = mask_pii(symptom_text)[:4000]
-        safe_vehicle = mask_pii(vehicle)
-        prompt = (
-            f"Vehicle: {safe_vehicle or 'unknown'}\nSymptoms & history:\n{safe_symptoms}\n\n"
-            + DIAGNOSIS_SCHEMA_HINT
-        )
         try:
             raw = _converse_text([{"role": "user", "content": prompt}], 800, 0.3)
             return parse_diagnosis_json(raw)
@@ -322,13 +331,6 @@ def groq_structured_diagnosis(symptom_text: str, vehicle: str = "") -> dict:
         except Exception as e:
             raise _map_error(e, "Bedrock diagnosis") from e
     client = _client()
-    # Mask PII in the symptom narrative and the vehicle string before the call.
-    safe_symptoms = mask_pii(symptom_text)[:4000]
-    safe_vehicle = mask_pii(vehicle)
-    prompt = (
-        f"Vehicle: {safe_vehicle or 'unknown'}\nSymptoms & history:\n{safe_symptoms}\n\n"
-        + DIAGNOSIS_SCHEMA_HINT
-    )
     try:
         resp = client.chat.completions.create(
             model=settings.GROQ_MODEL,

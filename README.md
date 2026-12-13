@@ -15,7 +15,7 @@
 |:--|:--|
 | **Delivery** | Chat → diagnosis → booking flow plus Phase 3 offer cascade; automated gates green locally. |
 | **Coverage** | Delhi NCR. Gurugram / Sector 75 is the simulator demo zone, not the boundary. |
-| **Automated gates** | **108 pytest passed, 1 skipped (86% coverage)** · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
+| **Automated gates** | **112 pytest passed, 1 skipped (86% coverage)** · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
 
 ## Contents
 
@@ -76,7 +76,7 @@ backend/
     dispatch/             Phase 3 cascade: store (memory/DynamoDB), SQS timers,
                           notifier, HMAC offer tokens, views, schemas, runtime
     middleware/           security response headers (HSTS, nosniff, DENY, CSP)
-    tests/                108 pytest tests + 1 skip (no live AI calls, no model files)
+    tests/                112 pytest tests + 1 skip (no live AI calls, no model files)
   lambdas/                Mangum API handler + SQS offer-timer worker
   scripts/                calibration + vision-robustness / security-benchmark evals
 infra/                    CDK: DynamoDB tables, SQS timer queue + DLQ (see infra/README.md)
@@ -204,7 +204,9 @@ Full rationale, threat model and VAPT log: **[SECURITY_ASSESSMENT.md](SECURITY_A
 |:--|:--|:--|
 | Injection guard | `security/injection_guard.py` | Blocks prompt-injection/jailbreak patterns before any provider call; audited |
 | Policy router | `security/policy_router.py` | Chooses deterministic template vs bounded LLM vs human follow-up; safety paths never reach the LLM |
-| Output safety | `security/output_safety.py` | Strips unsafe driving advice; critical hazards force stop-and-tow guidance |
+| Output safety | `security/output_safety.py` | Strips unsafe driving advice and fabricated claims (invented prices, guaranteed ETAs/outcomes); critical hazards force stop-and-tow guidance |
+| Knowledge base | `services/knowledge.py` | Curated inspection notes per service area, keyword-matched and injected into diagnosis prompts (RAG-lite; Bedrock KB later) |
+| Request ID + readiness | `middleware/security_headers.py`, `routes/health.py` | Every response carries `X-Request-ID` (echoed or minted); `/api/health/ready/` checks the DB for load balancers |
 | PII masking | `security/pii_masker.py` | Phone/email/VIN/plate masked in memory before provider calls and logs |
 | Image sanitizer | `security/image_sanitizer.py` | 5 MB cap, magic-byte JPEG/PNG/WebP validation, EXIF/GPS strip, decompression-bomb guard |
 | Security headers | `middleware/security_headers.py` | HSTS, `nosniff`, `DENY`, CSP `default-src 'self'`, `no-referrer`, same-origin COOP/CORP on every response |
@@ -236,7 +238,7 @@ Supporting artifacts: [Postman collection](docs/instant_mechanic.postman_collect
 
 ## 9. Testing strategy
 
-- **108 pytest tests + 1 skip** — API, AI services, ML fallbacks, security suites, bias slice, and Phase 3 (cascade invariants, HTTP contract, moto-backed DynamoDB/SQS contract, SQS worker batch isolation). Every provider interaction is mocked; no API key, model file, broker, or AWS account is needed. Suites were consolidated on 2026-12-08: same-type duplicates merged, assertions preserved.
+- **112 pytest tests + 1 skip** — API, AI services, ML fallbacks, security suites, bias slice, and Phase 3 (cascade invariants, HTTP contract, moto-backed DynamoDB/SQS contract, SQS worker batch isolation). Every provider interaction is mocked; no API key, model file, broker, or AWS account is needed. Suites were consolidated on 2026-12-08: same-type duplicates merged, assertions preserved.
 - **Frontend gates** — `lint`, `typecheck`, `build`.
 - **Manual audits** — [`docs/CHECKLIST.md`](docs/CHECKLIST.md) (website + Phase 3 API checks) is a manual checklist, not automated tests.
 - **CI** — `.github/workflows/ci.yml`: backend pytest + Docker build, security job (Bandit, pip-audit, Trivy), Compose validation, frontend gates.
@@ -249,7 +251,7 @@ Run locally before any deployment:
 
 | Gate | Command | Expected |
 |:--|:--|:--|
-| Backend tests | `python -m pytest -q` | 108 passed, 1 skipped, 86% coverage |
+| Backend tests | `python -m pytest -q` | 112 passed, 1 skipped, 86% coverage |
 | Phase 3 (AWS contract) | `python -m pytest -q backend/app/tests/test_dispatch_dynamodb.py` | 3 passed (needs `moto` from `backend/requirements-dev.txt`) |
 | Frontend | `npm run lint && npm run typecheck && npm run build` | clean (2 known `react(set-state-in-effect)` warnings, 0 errors) |
 | SAST / deps | `bandit -r backend/app -ll -x backend/app/tests` · `pip-audit -r backend/requirements.txt --no-deps --disable-pip` | clean |
@@ -258,7 +260,7 @@ Run locally before any deployment:
 | API smoke | `curl http://localhost:8000/api/health/` | `{"status":"ok",...}` |
 | Flow smoke | chat → diagnosis → booking; create job → request → accept | 200/201 responses, one winning accept |
 
-These gates were re-run locally on 2026-12-08 (backend 108 passed/1 skipped, frontend lint/typecheck/build clean, Compose config valid). **They are not a live deployment result** — see below.
+These gates were re-run locally on 2026-12-08 (backend 112 passed/1 skipped, frontend lint/typecheck/build clean, Compose config valid). **They are not a live deployment result** — see below.
 
 Reproduce the benchmark numbers:
 
