@@ -93,12 +93,44 @@ body:has(.theme-light) {
 }
 .theme-light input::placeholder { color: #94a3b8; }
 
-/* Gentle idle bob for the hero sedan (disabled for reduced-motion users) */
+/* Gentle idle bob for the hero cars (disabled for reduced-motion users) */
 @keyframes im-bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }
 }
 .car-bob { animation: im-bob 3s ease-in-out infinite; }
+
+/* Spinning wheels, moving road dashes, exhaust puffs, headlight glow */
+@keyframes im-wheel { to { transform: rotate(360deg); } }
+.wheel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: im-wheel 1.1s linear infinite;
+}
+@keyframes im-road { to { background-position-x: -48px; } }
+.road-dashes {
+  height: 6px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, rgba(251, 191, 36, 0.7) 0 28px, transparent 28px 48px);
+  animation: im-road 0.7s linear infinite;
+}
+@keyframes im-puff {
+  0% { transform: translate(0, 0) scale(0.6); opacity: 0.7; }
+  100% { transform: translate(-16px, -14px) scale(1.5); opacity: 0; }
+}
+.puff {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: im-puff 1.8s ease-out infinite;
+}
+.puff-2 { animation-delay: 0.6s; }
+.puff-3 { animation-delay: 1.2s; }
+@keyframes im-glow {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.75; }
+}
+.headlight-pulse { animation: im-glow 2s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
-  .car-bob { animation: none; }
+  .car-bob, .wheel-spin, .road-dashes, .puff, .headlight-pulse { animation: none; }
 }
