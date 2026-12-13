@@ -6,6 +6,15 @@ import { CookieBanner, Coverage, FinalCTA, Footer, Header, Hero, Membership, Pil
 export default function App() {
   const [page, setPage] = useState<Page>('home');
   const [chatOpen, setChatOpen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('im-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  });
+  const toggleTheme = () => setTheme((t) => {
+    const next = t === 'light' ? 'dark' : 'light';
+    try { localStorage.setItem('im-theme', next); } catch { /* private mode */ }
+    return next;
+  });
+  const themeClass = theme === 'light' ? 'theme-light' : '';
   // Phase 3 mechanic deep link: /offer/<offer_id>?mechanic_id=&token=
   // (hash form /#/offer/... also works). No router in this app by design.
   const isOfferLink = /\/offer\/[^/?#]+/.test(window.location.pathname + window.location.hash);
@@ -17,7 +26,7 @@ export default function App() {
 
   if (isOfferLink) {
     return (
-      <div className="min-h-screen bg-neutral-950">
+      <div className={`min-h-screen bg-neutral-950 ${themeClass}`}>
         <OfferPage onHome={() => { window.location.pathname = '/'; }} />
       </div>
     );
@@ -25,8 +34,8 @@ export default function App() {
 
   if (page !== 'home') {
     return (
-      <div className="min-h-screen bg-neutral-950">
-        <Header go={go} onBook={() => { go('home'); setTimeout(() => setChatOpen(true), 50); }} />
+      <div className={`min-h-screen bg-neutral-950 ${themeClass}`}>
+        <Header go={go} onBook={() => { go('home'); setTimeout(() => setChatOpen(true), 50); }} theme={theme} onToggleTheme={toggleTheme} />
         <Legal page={page} go={go} />
         <Footer go={go} />
         <CookieBanner />
@@ -35,8 +44,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-neutral-950">
-      <Header go={go} onBook={() => setChatOpen(true)} />
+    <div className={`min-h-screen bg-neutral-950 ${themeClass}`}>
+      <Header go={go} onBook={() => setChatOpen(true)} theme={theme} onToggleTheme={toggleTheme} />
       <main>
         <Hero onDiagnose={() => setChatOpen(true)} />
         <Pillars />

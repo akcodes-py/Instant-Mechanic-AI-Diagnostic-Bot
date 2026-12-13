@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { CONTACT } from '../api';
+import { CarShowcase } from './CarArt';
 
 export type Page = 'home' | 'privacy' | 'terms' | 'refund' | 'notfound';
 
-export function Header({ go, onBook }: { go: (p: Page) => void; onBook: () => void }) {
+export function Header({ go, onBook, theme, onToggleTheme }: { go: (p: Page) => void; onBook: () => void; theme?: 'dark' | 'light'; onToggleTheme?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-black/85 backdrop-blur">
@@ -25,6 +26,11 @@ export function Header({ go, onBook }: { go: (p: Page) => void; onBook: () => vo
           <a href={CONTACT.phoneHref} className="rounded-lg border border-amber-400/40 px-3 py-2 text-sm font-bold text-amber-300 hover:bg-amber-400/10">📞 {CONTACT.phoneDisplay}</a>
           <a href={CONTACT.whatsapp} target="_blank" rel="noreferrer" className="rounded-lg border border-emerald-400/40 px-3 py-2 text-sm font-bold text-emerald-300 hover:bg-emerald-400/10">💬 WhatsApp</a>
           <button onClick={onBook} className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-extrabold text-black hover:bg-amber-300">Book Now</button>
+          {onToggleTheme && (
+            <button onClick={onToggleTheme} aria-pressed={theme === 'light'} aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to white (light) mode'} title={theme === 'light' ? 'Dark mode' : 'White mode'} className="min-h-11 min-w-11 rounded-lg border border-white/15 px-2 py-2 text-base text-white">
+              {theme === 'light' ? '🌙' : '☀️'}
+            </button>
+          )}
         </div>
         <button className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold text-white md:hidden" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Open menu">
           {open ? '✕ Close' : '☰ Menu'}
@@ -42,6 +48,11 @@ export function Header({ go, onBook }: { go: (p: Page) => void; onBook: () => vo
               <a href={CONTACT.whatsapp} target="_blank" rel="noreferrer" className="rounded-lg border border-emerald-400/50 px-3 py-2 text-center text-sm font-bold text-emerald-300">💬 WhatsApp</a>
             </div>
             <button onClick={() => { setOpen(false); onBook(); }} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold">🤖 Try AI Diagnosis — Free</button>
+            {onToggleTheme && (
+              <button onClick={onToggleTheme} aria-pressed={theme === 'light'} className="min-h-11 rounded-lg border border-white/15 px-3 py-2 text-left text-sm font-bold text-white">
+                {theme === 'light' ? '🌙 Dark mode' : '☀️ White mode'}
+              </button>
+            )}
           </div>
         </nav>
       )}
@@ -77,6 +88,7 @@ export function Hero({ onDiagnose }: { onDiagnose: () => void }) {
         <button onClick={onDiagnose} className="rounded-xl bg-amber-400 px-5 py-3 text-base font-extrabold text-black hover:bg-amber-300">🤖 Try AI Diagnosis — Free</button>
         <a href={CONTACT.phoneHref} className="rounded-xl border border-amber-400/50 px-5 py-3 text-center text-base font-extrabold text-amber-300 hover:bg-amber-400/10">📞 Call {CONTACT.phoneDisplay}</a>
       </div>
+      <CarShowcase />
       <dl className="mt-8 grid grid-cols-2 gap-2 md:grid-cols-4">
         {[['30,000+', 'Cars serviced*'], ['4.9★', 'Google rating*'], ['20 min', 'Response SLA*'], ['24×7', 'Always on']].map(([v, l]) => (
           <div key={l} className="glass rounded-xl p-4 text-center">

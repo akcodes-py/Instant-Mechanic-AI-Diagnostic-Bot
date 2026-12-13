@@ -39,3 +39,56 @@ img, video {
   max-width: 100%;
   height: auto;
 }
+
+/* --- White (light) mode ---------------------------------------------------
+   The UI is authored dark-first with Tailwind utilities; `.theme-light`
+   remaps the common surface/text/border utilities to a light palette.
+   Amber CTAs (bg-amber-400 + text-black) intentionally stay unchanged. */
+body:has(.theme-light) {
+  background: #ffffff;
+  color: #0f172a;
+}
+.theme-light {
+  color-scheme: light;
+  color: #0f172a;
+  background-color: #ffffff;
+}
+.theme-light.bg-neutral-950,
+.theme-light .bg-neutral-950 { background-color: #ffffff !important; }
+.theme-light .bg-neutral-900 { background-color: #f8fafc !important; }
+.theme-light .bg-neutral-800 { background-color: #f1f5f9 !important; }
+.theme-light .bg-amber-400\/10 { background-color: #fef3c7 !important; }
+.theme-light .bg-amber-400\/15 { background-color: #fef3c7 !important; }
+.theme-light .bg-emerald-400\/10 { background-color: #ecfdf5 !important; }
+.theme-light .bg-emerald-400\/15 { background-color: #d1fae5 !important; }
+.theme-light .bg-red-500\/10 { background-color: #fef2f2 !important; }
+.theme-light .bg-red-500\/15 { background-color: #fee2e2 !important; }
+.theme-light .bg-orange-400\/15 { background-color: #ffedd5 !important; }
+.theme-light .bg-black { background-color: #ffffff !important; }
+.theme-light .bg-black\/85 { background-color: rgba(255, 255, 255, 0.92) !important; }
+.theme-light .bg-black\/90 { background-color: rgba(255, 255, 255, 0.95) !important; }
+.theme-light .bg-black\/60 { background-color: #f1f5f9 !important; }
+.theme-light .bg-white\/5 { background-color: #f8fafc !important; }
+.theme-light .bg-white\/8 { background-color: #f1f5f9 !important; }
+.theme-light .text-white { color: #0f172a !important; }
+.theme-light .text-neutral-100 { color: #1e293b !important; }
+.theme-light .text-neutral-200 { color: #334155 !important; }
+.theme-light .text-neutral-300 { color: #475569 !important; }
+.theme-light .text-neutral-400 { color: #64748b !important; }
+.theme-light .text-amber-300 { color: #b45309 !important; }
+.theme-light .text-emerald-300 { color: #047857 !important; }
+.theme-light .border-white\/10 { border-color: #e2e8f0 !important; }
+.theme-light .border-white\/15 { border-color: #cbd5e1 !important; }
+.theme-light .glass {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.theme-light input,
+.theme-light select,
+.theme-light textarea {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+.theme-light input::placeholder { color: #94a3b8; }
