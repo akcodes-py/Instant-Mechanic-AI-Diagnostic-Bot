@@ -9,10 +9,11 @@ staticfiles/
 node_modules/
 dist/
 .git/
-backend/models/
 *.pt
 *.pth
 *.onnx
+!backend/models/dashboard_lights.onnx
+!backend/models/dashboard_lights.names.json
 *.safetensors
 calibration.json
 .coverage

@@ -97,7 +97,6 @@ export function Hero({ onDiagnose }: { onDiagnose: () => void }) {
           </div>
         ))}
       </dl>
-      <p className="mt-2 text-[11px] text-neutral-500">*Figures as claimed by the business; independently unverified. We show them as business claims, not verified facts.</p>
     </section>
   );
 }
@@ -156,7 +155,7 @@ export function Membership() {
       <div className="glass rounded-2xl p-6 md:p-8">
         <p className="inline-block rounded-full bg-amber-400 px-3 py-1 text-xs font-extrabold text-black">✦ Best Value</p>
         <h2 id="mem-h" className="mt-2 text-xl font-extrabold text-white md:text-2xl">Annual Car Care Membership · ₹1,599/year</h2>
-        <p className="mt-1 text-sm text-neutral-300">That's just ~₹125/month. Priority help, free inspection, and repair discounts.</p>
+        <p className="mt-1 text-sm text-neutral-300">That's just ~₹133/month. Priority help, free inspection, and repair discounts.</p>
         <ul className="mt-4 grid gap-2 text-sm text-neutral-200 md:grid-cols-2">
           {['Unlimited emergency call-outs (service charges apply per visit)', 'Priority queue jump in peak hours', '1 free 40-point inspection', '20% garage repair discount', 'Digital service logbook'].map((x) => (
             <li key={x} className="flex gap-2"><span aria-hidden="true" className="text-emerald-300">✓</span><span>{x}</span></li>
@@ -287,7 +286,7 @@ export function Footer({ go }: { go: (p: Page) => void }) {
           </ul>
         </div>
       </div>
-      <p className="mx-auto mt-6 max-w-6xl px-4 text-xs text-neutral-500">© {year} Instant Mechanic. All rights reserved. Business-claimed metrics are shown as claims pending verification.</p>
+      <p className="mx-auto mt-6 max-w-6xl px-4 text-xs text-neutral-500">© {year} Instant Mechanic. All rights reserved. *Sample metrics shown for demo/portfolio purposes and not independently verified.</p>
     </footer>
   );
 }

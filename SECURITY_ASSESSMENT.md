@@ -18,9 +18,9 @@ Companion documents: `README.md` (setup), `docs/API.md` (contract),
 | React SPA | React 19 + Vite + TypeScript (`src/`) | Browser; never sees secrets |
 | API | FastAPI 0.139 + Uvicorn, Pydantic v2 (`backend/app/`) | Internet, behind Nginx/CloudFront |
 | Persistence | SQLite + SQLAlchemy async; session/chat/upload rows only | API process; **no PII columns** |
-| LLM | Groq `llama-3.3-70b-versatile`, key server-side only | Egress to `api.groq.com` |
-| Vision | Optional YOLO11n warning-light detector | API process, in-memory only |
-| NLP | Optional DeBERTa-v3 classifier + MAPIE conformal gate | API process, in-memory only |
+| LLM | Azure AI Foundry `gpt-4.1-mini` via `httpx` (Bedrock optional); key server-side only | Egress to `FOUNDRY_ENDPOINT` |
+| Vision | Optional YOLO11n warning-light detector (`.onnx` only, optional SHA-256 pinning) | API process, in-memory only |
+| NLP | Retired (DeBERTa removed; symptom reasoning handled by deterministic rules + Foundry `gpt-4.1-mini`) | — |
 | Image pipeline | Pillow re-encode, magic bytes, 5 MB cap | Before any model or disk write |
 | Packaging | Non-root Docker image, Compose, GitHub Actions | CI/CD |
 
@@ -71,16 +71,16 @@ prototype; it is not described as an authenticated system.
 
 | ID | Risk in this system | Control | Status |
 |:--|:--|:--|:--|
-| **LLM01** — Prompt Injection | Chat text and multi-turn history can carry role overrides, delimiter smuggling or cost bait | Deterministic two-layer guard (`injection_guard.py`), per-turn sanitizer (`sanitize_thread`), bounded context (`policy_router.py`), 0-token template routes, `PROMPT_INJECTION_BLOCKED` audit with no raw text | Mitigated |
-| **LLM02** — Sensitive Information Disclosure | Phone/email/VIN in symptom text; system prompt extraction | `mask_pii` → `[PHONE_REDACTED]` / `[EMAIL_REDACTED]` / `[VIN_REDACTED]` before every provider call; hidden-context redaction on output; no key in prompts or logs; uploads never served | Mitigated |
-| **LLM03** — Supply Chain | Third-party LLM/ML packages | Exact pins, Bandit, `pip-audit`, Trivy in CI; no runtime model downloads | Partial — weights are unverified local artefacts |
+| **LLM01** — Prompt Injection | Direct chat text and indirect context (multi-turn history, uploads, notes) can carry role overrides, delimiter smuggling or cost bait | Deterministic two-layer guard (`injection_guard.py`), `sanitize_indirect_text()` for indirect diagnosis context, `sanitize_thread()`, bounded context (`policy_router.py`), 0-token template routes, `PROMPT_INJECTION_BLOCKED` audit with no raw text; Azure AI Foundry Prompt Shields configurable on deployment | Mitigated |
+| **LLM02** — Sensitive Information Disclosure | Phone/email/VIN in symptom text; system prompt extraction | `mask_pii` → `[PHONE_REDACTED]` / `[EMAIL_REDACTED]` / `[VIN_REDACTED]` before every provider call; hidden-context redaction on output; `FOUNDRY_API_KEY` server-side only and redacted in audit logs; uploads never served | Mitigated |
+| **LLM03** — Supply Chain | Third-party LLM/ML packages & model weights | Exact pins (`groq` SDK removed; `httpx` used), Bandit, `pip-audit`, Trivy in CI; strict `.onnx`-only vision loading (rejects pickle/`.pt`), optional `VISION_MODEL_SHA256` integrity check before `InferenceSession` | Mitigated (pin `VISION_MODEL_SHA256` in prod) |
 | **LLM04** — Data/Model Poisoning | Optional NLP/vision training inputs | `ENABLE_ML_INFERENCE=False` by default; deterministic rules remain authoritative | Accepted (ML off by default) |
 | **LLM05** — Improper Output Handling | Model text rendered in React | `sanitize_llm_output` strips script/style/tags, `javascript:` and `on*=` handlers; `parse_diagnosis_json` validates enums and truncates fields; React escaping is the final layer | Mitigated |
 | **LLM06** — Unbounded Consumption | Token spend and request floods | `MAX_LLM_TOKENS=400`, bounded history (6 messages / 1200 chars / 600 tokens), `max_tokens` caps, 3-word minimum for Groq, slowapi `429` + `Retry-After` on `/diagnosis/`, `/chat/`, `/upload/` | Mitigated |
 | **LLM07** — System Prompt Leakage / hidden context | "Reveal your rules" payloads; hidden context echoed | Injection guard blocks extraction; `scrub_hidden_context` redacts `SYSTEM:` markers; enum-only vision handoff means no raw detector strings enter a prompt | Mitigated |
 | **LLM08** — Vector/Embedding weaknesses | CLIP/SigLIP helpers | Not on the request path; no user-controlled retrieval corpus | Not applicable today |
-| **LLM09** — Misinformation | Overconfident diagnosis | **MAPIE-style conformal gate (HITL):** prediction set of 1–2 labels may be used; **>2 labels forces a human-in-the-loop "inspection" result with `ai_used: false` and 0 LLM tokens**; safety overrides cannot be bypassed | Partially mitigated — accuracy unmeasured |
-| **LLM10** — Improper Output Handling / unsafe content | Untrusted HTML or dangerous driving advice from the model | Output sanitisation on replies and structured fields; `output_safety.py` forces stop/tow for brake, oil-pressure, overheat and airbag/ABS hazards and removes sensor-bypass advice | Mitigated |
+| **LLM09** — Misinformation | Overconfident diagnosis | Deterministic safety rules always run first; strict JSON schema validation + enum normalization; `scrub_fabricated_claims` strips invented prices/ETAs; Turn-2 escalation gives conservative Drive/Don't Drive guidance | Partially mitigated — accuracy unmeasured |
+| **LLM10** — Improper Output Handling / unsafe content | Untrusted HTML or dangerous driving advice from the model | Output sanitisation on replies and structured fields; `output_safety.py` forces stop/tow for brake, oil-pressure, overheat and airbag/ABS hazards and removes sensor-bypass advice; Azure AI Foundry `content_filter` HTTP 400 and `finish_reason: "content_filter"` handled cleanly | Mitigated |
 
 LLM07 note on MAPIE HITL: the conformal step is a *governance* control for
 LLM07-adjacent failure modes — it prevents an uncertain model from presenting
@@ -188,10 +188,19 @@ training script, inference path or Docker hardening was modified.
 
 ---
 
-## 7. Outstanding manual steps
+## 8. 2026-12-26 Security Hardening Addendum (Foundry + YOLO + Indirect Injection)
 
-1. ~~Run the Postman collection against a local server~~ — done: `postman_run_report.json`.
-2. ~~Execute the four Burp checks and save screenshots~~ — done: 4 of 4 in `docs/security_evidence/`.
-3. ~~Capture the CI security job log~~ — done: `docs/security_evidence/ci_security_job.log`.
-4. Re-run this assessment after any change to the upload, masking, prompt or
-   header paths.
+| Area | Control Added | File | Verification |
+|:--|:--|:--|:--|
+| **Indirect Prompt Injection (`LLM01`)** | Added `sanitize_indirect_text()` to drop suspicious lines from multi-turn history, `[Uploaded ...]` notes, and context before diagnosis egress | `backend/app/security/injection_guard.py`, `backend/app/services/ai_service.py` | `test_indirect_prompt_injection_is_stripped_from_diagnosis_context` — **passed** |
+| **Azure AI Foundry Guardrails (`LLM10`)** | Handled HTTP `400` `content_filter` / `ResponsibleAIPolicyViolation` and `finish_reason == "content_filter"` safely (`kind="content_filter"`, no raw provider details leaked) | `backend/app/services/ai_service.py` | `test_foundry_content_filter_responses_map_safely` — **passed** |
+| **YOLO / Vision Model Security (`LLM03`)** | Enforced strict `.onnx` extension check (blocks pickle/`.pt` files) and added optional `VISION_MODEL_SHA256` integrity verification before loading `ort.InferenceSession` | `backend/app/config.py`, `backend/app/services/vision_service.py` | `test_vision_rejects_non_onnx_and_bad_sha256` — **passed** |
+| **Secret Redaction (`LLM02` / `LLM07`)** | Replaced `GROQ_API_KEY` redaction with `FOUNDRY_API_KEY` in structured audit logs; removed `groq` SDK dependency | `backend/app/security/audit_logger.py`, `backend/requirements.txt` | Verified in `test_ai_service.py` & `test_security_hardening.py` |
+| **OWASP ZAP Manual Runbook** | Added passive/baseline local ZAP instructions alongside existing Burp Suite checklist | `docs/BURP_SUITE_CHECKLIST.md` | **Pending manual run** (ZAP not installed locally; Docker Desktop hung with `500 Internal Server Error`) |
+
+Targeted security/ML test run (2026-12-26): `python -m pytest -q backend/app/tests/test_ai_service.py backend/app/tests/test_ml_services.py backend/app/tests/test_security_hardening.py backend/app/tests/test_shopassist_security.py` → **45 passed**.
+
+**Pending manual actions (not claimed as done):**
+- Restart Docker Desktop and set `FOUNDRY_ENDPOINT` in `.env` to enable live Azure AI Foundry `gpt-4.1-mini` calls and server-side Prompt Shields / Content Filters.
+- Run OWASP ZAP passive/baseline scan locally against `http://127.0.0.1:8000` and record only observed alerts here.
+- Pin `VISION_MODEL_SHA256` in production `.env` once the final `dashboard_lights.onnx` artifact is deployed.

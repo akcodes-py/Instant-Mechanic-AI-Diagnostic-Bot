@@ -143,13 +143,18 @@ def test_mask_pii_redacts_email_phone_and_vin():
 
 
 def test_groq_chat_receives_masked_pii():
-    fake = _fake_client("Is the noise louder when turning?")
+    captured = []
+
+    def fake_completions(messages, **kwargs):
+        captured.append(messages)
+        return {"choices": [{"message": {"content": "Is the noise louder when turning?"}}]}
+
     with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service, "_client", return_value=fake
+        ai_service, "_foundry_chat_completions", side_effect=fake_completions
     ):
         ai_service.groq_chat([{"role": "user", "content": PII_TEXT}])
 
-    sent = fake.chat.completions.create.call_args.kwargs["messages"]
+    sent = captured[0]
     user_content = sent[-1]["content"]
     for value in (EMAIL, PHONE, VIN):
         assert value not in user_content
@@ -161,22 +166,29 @@ def test_groq_chat_receives_masked_pii():
 
 
 def test_structured_diagnosis_receives_masked_pii():
-    fake = _fake_client(json.dumps(DIAGNOSIS))
+    captured = []
+
+    def fake_completions(messages, **kwargs):
+        captured.append(messages)
+        return {"choices": [{"message": {"content": json.dumps(DIAGNOSIS)}}]}
+
     with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service, "_client", return_value=fake
+        ai_service, "_foundry_chat_completions", side_effect=fake_completions
     ):
         ai_service.groq_structured_diagnosis(PII_TEXT, "Maruti Swift 2019")
 
-    prompt = fake.chat.completions.create.call_args.kwargs["messages"][-1]["content"]
+    prompt = captured[0][-1]["content"]
     for value in (EMAIL, PHONE, VIN):
         assert value not in prompt
     assert PHONE_PLACEHOLDER in prompt
 
 
 def test_llm_reply_sanitized_before_return():
-    fake = _fake_client("<script>alert(1)</script>Check the brake pads.")
+    def fake_completions(messages, **kwargs):
+        return {"choices": [{"message": {"content": "<script>alert(1)</script>Check the brake pads."}}]}
+
     with patch.object(ai_service, "is_configured", return_value=True), patch.object(
-        ai_service, "_client", return_value=fake
+        ai_service, "_foundry_chat_completions", side_effect=fake_completions
     ):
         reply = ai_service.groq_chat([{"role": "user", "content": "brake noise"}])
     assert reply == "Check the brake pads."

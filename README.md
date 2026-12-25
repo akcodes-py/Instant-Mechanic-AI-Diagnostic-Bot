@@ -4,18 +4,19 @@
 
 ![FastAPI](https://img.shields.io/badge/backend-FastAPI-009485?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/frontend-React-61DAFB?logo=react&logoColor=black)
-![pytest](https://img.shields.io/badge/pytest-100%20passed-4C1)
+![pytest](https://img.shields.io/badge/pytest-109%2B%20passed-4C1)
 ![Bandit](https://img.shields.io/badge/Bandit-0%20High%2FMedium-4C1)
 ![pip-audit](https://img.shields.io/badge/pip--audit-clean-4C1)
 ![Trivy](https://img.shields.io/badge/Trivy-0%20fixable%20CRITICAL%2FHIGH-4C1)
 
-> **Status:** implemented and locally verified on 2026-12-08 — **not deployed**. No live URL, uptime or production smoke result is claimed. An earlier Kotlin/Kafka/H3 dispatch attempt was removed; Phase 3 (below) is the only dispatch implementation.
+> **Status:** migrated to **Azure AI Foundry (`gpt-4.1-mini` via `httpx`)** with custom Foundry guardrails (`instant-mechanic-guardrail` + `automotive-safety-blocklist`), direct/indirect prompt-injection defenses, and ONNX-only YOLO model security — **not deployed**. No live URL, uptime or production smoke result is claimed. An earlier Kotlin/Kafka/H3 dispatch attempt was removed; Phase 3 (below) is the only dispatch implementation.
 
 | | |
 |:--|:--|
-| **Delivery** | Chat → diagnosis → booking flow plus Phase 3 offer cascade; automated gates green locally. |
+| **Delivery** | Chat → Turn-2 verdict & inline escalation card → diagnosis → booking flow, plus Phase 3 offer cascade. |
+| **AI Provider** | **Azure AI Foundry (`gpt-4.1-mini`)** via `httpx` (replaces Groq & DeBERTa); Bedrock remains optional. |
 | **Coverage** | Delhi NCR. Gurugram / Sector 75 is the simulator demo zone, not the boundary. |
-| **Automated gates** | **112 pytest passed, 1 skipped (86% coverage)** · frontend lint/typecheck/build clean (2 pre-existing lint warnings) · Compose config valid · Bandit / pip-audit clean · Trivy 0 fixable CRITICAL/HIGH |
+| **Automated gates** | **109 pytest passed** (prior full run, 85% coverage) + **45 passed** (latest targeted security/ML run covering Foundry content filters, indirect injection & ONNX SHA-256) · frontend lint/typecheck/build clean (2 pre-existing lint warnings) |
 
 ## Contents
 
@@ -46,9 +47,9 @@
 
 ```
 React (Vite, :5173) ──► FastAPI (:8000)
-                          │  chat → triage (rules) → optional Groq (guarded)
-                          │  upload → size/magic/EXIF checks → optional YOLO
-                          │  diagnosis → rules → optional ML/Groq → safe fallback
+                          │  chat → triage (rules + Turn-2 verdict) → Azure AI Foundry (guarded)
+                          │  upload → size/magic/EXIF checks → optional ONNX YOLO (.onnx + SHA-256)
+                          │  diagnosis → rules → Azure AI Foundry gpt-4.1-mini → safe fallback
                           │  booking / history
                           │
                           └─► Phase 3 dispatch (app/dispatch/)
@@ -89,7 +90,7 @@ docker-compose.yml        backend only (single service; see Quick start)
 
 ### Driver flow
 
-Chat with deterministic follow-ups and polite non-car rejection · image/audio/video upload with magic-byte and size validation · structured diagnosis (rules → optional local classifier → Groq → safe fallback) · real booking records and history · emergency CTAs always visible.
+Chat with deterministic follow-ups, Turn-2 Drive/Don't Drive verdict + inline escalation card (`Book Mechanic` / `Call` / `WhatsApp`), tappable quick-reply chips, collapsible vehicle bar, context-aware short-answer handling (e.g. `all`, `both`, `none`), and 2-strike off-topic fallback · image/audio/video upload with magic-byte and size validation · structured diagnosis (rules → Azure AI Foundry `gpt-4.1-mini` → safe fallback) · real booking records and history (with compact `Track existing booking` lookup).
 
 ### Phase 3 dispatch flow
 
@@ -171,11 +172,13 @@ Source of truth: `backend/app/config.py` + `.env.example`.
 | `DATABASE_URL` | `sqlite+aiosqlite:///./db.sqlite3` | Compose overrides to `/data/db.sqlite3` |
 | `MEDIA_ROOT` | `./media` | Compose uses `/data/media` |
 | `CORS_ORIGINS` | localhost:5173, 127.0.0.1:5173 | `CORS_ALLOW_ALL` is debug-only |
-| `GROQ_API_KEY` | empty | server-side only; empty = deterministic mode |
-| `AI_PROVIDER` | `groq` | `groq` \| `bedrock` (Converse) \| `bedrock-agent` (Bedrock Agent + Lambda tools); structured diagnosis always uses Converse |
+| `AI_PROVIDER` | `foundry` | `foundry` (default, Azure AI Foundry `gpt-4.1-mini`) \| `local-agent` (Foundry tool-calling) \| `bedrock` \| `bedrock-agent` |
+| `FOUNDRY_API_KEY` | empty | server-side only; never committed or logged (redacted in audit logs) |
+| `FOUNDRY_ENDPOINT` | empty | auto-detects both `*.services.ai.azure.com/openai/v1` and `*.openai.azure.com/openai/deployments/<name>` |
+| `FOUNDRY_MODEL` / `FOUNDRY_API_VERSION` / `FOUNDRY_TIMEOUT_S` | `gpt-4.1-mini` / `2025-01-01-preview` / `20` | Azure AI Foundry model, API version (classic endpoints), and timeout |
+| `VISION_MODEL_SHA256` | empty | optional SHA-256 hex digest pinning the `.onnx` weights before loading |
 | `BEDROCK_MODEL_ID` | `apac.amazon.nova-lite-v1:0` | Bedrock model / inference profile for Converse + agent |
 | `BEDROCK_AGENT_ID` / `BEDROCK_AGENT_ALIAS_ID` | empty / `TSTALIASID` | from `backend/scripts/create_bedrock_agent.py` |
-| `GROQ_MODEL` / `GROQ_TIMEOUT_S` | `llama-3.3-70b-versatile` / `20` | provider model and timeout |
 | `MAX_IMAGE_MB` / `MAX_AUDIO_MB` / `MAX_VIDEO_MB` | `10` / `15` / `50` | upload size limits |
 | `MAX_VISION_IMAGE_MB` | `5` | vision-path image cap (stricter than `MAX_IMAGE_MB`) |
 | `API_RATE_LIMIT_PER_MIN` | `10` | slowapi limit on chat/diagnosis/upload/jobs → `429` + `Retry-After` |
@@ -202,7 +205,10 @@ Full rationale, threat model and VAPT log: **[SECURITY_ASSESSMENT.md](SECURITY_A
 
 | Control | Where | Behaviour |
 |:--|:--|:--|
-| Injection guard | `security/injection_guard.py` | Blocks prompt-injection/jailbreak patterns before any provider call; audited |
+| Azure AI Foundry Custom Guardrail | `instant-mechanic-guardrail` (Azure portal) + `services/ai_service.py` | **Prompt Shields** (Direct Jailbreak + Indirect Attacks = Annotate & Block), **Content Categories** (Input/Output = Medium), **Groundedness Detection** (Output = Annotate & Block when RAG/KB is used), plus custom **`automotive-safety-blocklist`** (`odometer rollback`, `bypass airbag`, `disable abs`, `cut brake line`, `hotwire`, `dpf/cat/def delete`, etc.). HTTP `400` `content_filter` / `ResponsibleAIPolicyViolation` and `finish_reason == "content_filter"` fail safely without leaking provider internals. |
+| System Prompt Guardrails | `services/ai_service.py` (`SYSTEM_MECHANIC`) | Enforces (1) **Domain Lock**, (2) **Instruction Hierarchy** (user text/OCR/docs treated as untrusted data), (3) **Safety-Critical Escalation** (stop & call `+91 6392077642`, never bypass safety/emissions/immobilizers), and (4) **Privacy** (no echoing/requesting VINs, plates, phones, addresses). |
+| Direct + Indirect Injection Guard | `security/injection_guard.py` | Two-layer deterministic filter on direct chat input plus `sanitize_indirect_text()` dropping suspicious lines from multi-turn history and `[Uploaded ...]` notes before diagnosis egress; audited (`PROMPT_INJECTION_BLOCKED`). |
+| YOLO / ONNX Model Security | `services/vision_service.py`, `config.py` | Strict `.onnx`-only path enforcement (blocks pickle/`.pt` deserialization at runtime), optional `VISION_MODEL_SHA256` integrity check before `InferenceSession`, and per-class confidence gates (`0.40` default, `0.50` weak classes). |
 | Policy router | `security/policy_router.py` | Chooses deterministic template vs bounded LLM vs human follow-up; safety paths never reach the LLM |
 | Output safety | `security/output_safety.py` | Strips unsafe driving advice and fabricated claims (invented prices, guaranteed ETAs/outcomes); critical hazards force stop-and-tow guidance |
 | Knowledge base | `services/knowledge.py` | Curated inspection notes per service area, keyword-matched and injected into diagnosis prompts (RAG-lite; Bedrock KB later) |
@@ -211,7 +217,7 @@ Full rationale, threat model and VAPT log: **[SECURITY_ASSESSMENT.md](SECURITY_A
 | Image sanitizer | `security/image_sanitizer.py` | 5 MB cap, magic-byte JPEG/PNG/WebP validation, EXIF/GPS strip, decompression-bomb guard |
 | Security headers | `middleware/security_headers.py` | HSTS, `nosniff`, `DENY`, CSP `default-src 'self'`, `no-referrer`, same-origin COOP/CORP on every response |
 | Rate limiting | `security/middleware.py` | slowapi limits → `429` + `Retry-After`, audit-logged |
-| Audit logger | `security/audit_logger.py` | PII-redacted JSON-lines security events |
+| Audit logger | `security/audit_logger.py` | PII-redacted JSON-lines security events (`FOUNDRY_API_KEY` redacted) |
 | Offer tokens | `dispatch/security.py` | HMAC over (offer, mechanic, expiry); fails closed with `DEBUG=False` and no secret |
 
 Measured security benchmark (local, deterministic — see `MODEL_CARD.md`): **12.09% estimated token reduction**, **100% injection block rate** on the benchmark payloads, **0.00 pp** English/Hinglish false-positive gap. Vision robustness is honestly `skipped` — no weights are present in this repo.

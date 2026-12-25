@@ -28,10 +28,22 @@ Bonus: inspect any response in Repeater and confirm all five headers — HSTS,
 `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
 `Content-Security-Policy: default-src 'self'`, `Referrer-Policy: no-referrer`.
 
-## 3. Evidence hygiene
+## 3. OWASP ZAP local scan (passive + baseline)
+
+Run only against your own local instance (`http://127.0.0.1:8000` / `http://127.0.0.1:5173`):
+
+1. Open **OWASP ZAP** → **Manual Explore** → enter `http://127.0.0.1:8000`.
+2. Import `docs/instant_mechanic.postman_collection.json` (or proxy Postman through ZAP on `127.0.0.1:8080`) so all routes populate the Sites tree.
+3. Inspect the **Alerts** tab (passive scan):
+   - Confirm security headers pass (`HSTS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `CSP`, `Referrer-Policy: no-referrer`).
+   - Confirm no API keys, stack traces, or raw phone/email/VIN values appear in responses.
+   - Verify `429` rate-limiting triggers cleanly on repeated requests to `/api/chat/`, `/api/diagnosis/`, and `/api/upload/`.
+4. Record any actual findings and fixes in `SECURITY_ASSESSMENT.md`.
+
+## 4. Evidence hygiene
 
 - Keep screenshots of request **and** response; crop out any live key or token.
-- Do not export a Burp project containing real data; do not commit `.env`,
+- Do not export a Burp or ZAP project containing real data; do not commit `.env`,
   `db.sqlite3`, or generated `oversized.png`.
 - Note in `SECURITY_ASSESSMENT.md` only the results you actually observed.
 - Disable the Postman proxy when finished.

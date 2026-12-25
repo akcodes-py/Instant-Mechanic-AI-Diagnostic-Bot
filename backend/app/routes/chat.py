@@ -82,7 +82,8 @@ async def chat(
         return error_response(400, "Message too long (max 2000 characters).")
 
     history_count = await message_count(db, session)
-    decision = build_follow_up(session, message, history_count)
+    prior_for_triage = await history_messages(db, session, limit=8)
+    decision = build_follow_up(session, message, history_count, prior_messages=prior_for_triage)
 
     if not message.strip():
         return {
@@ -205,12 +206,14 @@ async def chat(
             "action": action,
             "needs_info": needs_info,
             "ai_used": ai_used,
-            "unsafe": is_unsafe(message),
+            "unsafe": bool(decision.get("unsafe") or is_unsafe(message)),
+            "escalation": bool(decision.get("escalation") or is_unsafe(message)),
         }
 
     # action == "ready": tell the client diagnosis can be requested.
     reply = decision["reply"]
-    if is_unsafe(message):
+    unsafe_flag = bool(decision.get("unsafe") or is_unsafe(message))
+    if is_unsafe(message) and "6392077642" not in reply:
         reply += (
             " If you see smoke/fire or smell fuel, stop safely, switch off, "
             "and call +91 6392077642 now."
@@ -231,5 +234,6 @@ async def chat(
         "needs_info": [],
         "ai_used": False,
         "diagnosis_ready": True,
-        "unsafe": is_unsafe(message),
+        "unsafe": unsafe_flag,
+        "escalation": bool(decision.get("escalation", True) or unsafe_flag),
     }

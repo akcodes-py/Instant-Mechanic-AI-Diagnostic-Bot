@@ -139,3 +139,21 @@ def sanitize_thread(messages: Iterable[dict]) -> list[dict]:
 def injection_blocked(text: str) -> bool:
     """Convenience predicate used by the router and tests."""
     return sanitize_message(text).blocked
+
+
+def sanitize_indirect_text(text: str, max_chars: int = 4000) -> str:
+    """Drop suspicious lines from indirect context (history, uploads, labels).
+
+    Protects against indirect prompt injection planted inside multi-turn
+    history, image filenames/notes, or tool outputs before they enter an LLM
+    prompt. Clean lines pass through untouched.
+    """
+    safe_lines: list[str] = []
+    for raw_line in (text or "").splitlines():
+        line = normalize(raw_line)
+        if not line:
+            continue
+        if assess(line).blocked:
+            continue
+        safe_lines.append(scrub(line).strip())
+    return "\n".join(line for line in safe_lines if line)[:max_chars]

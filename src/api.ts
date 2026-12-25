@@ -10,6 +10,7 @@ export interface ChatReply {
   ai_used?: boolean;
   diagnosis_ready?: boolean;
   unsafe?: boolean;
+  escalation?: boolean;
 }
 
 export interface Diagnosis {

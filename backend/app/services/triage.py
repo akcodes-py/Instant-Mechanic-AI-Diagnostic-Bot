@@ -34,6 +34,19 @@ GREETING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SHORT_GENERIC = re.compile(r"^(ok|thanks|thank you|bye|yes|no|hmm+)\s*$", re.IGNORECASE)
+CLARIFY_REPLY_PATTERN = re.compile(
+    r"^(all|all of them|all of the above|both|everything|none|neither|"
+    r"yes|yeah|yep|yup|no|nope|not sure|unsure|maybe|idk|"
+    r"soft|spongy|hard|stiff|vibration|vibrating|grinding|squealing|"
+    r"abs|light|warning light|flashing|steady|clicking|silence|silent|"
+    r"flat|slow|low|steam|red|safe|roadside|highway|spare|no spare)"
+    r"(\s+(one|ones|of them|of these|sound|light|pedal|noise|yes|no))?\s*[.!?]*$",
+    re.IGNORECASE,
+)
+HUMAN_REQUEST_PATTERN = re.compile(
+    r"\b(human|agent|real person|someone|call me|speak to|talk to|phone number|support number)\b",
+    re.IGNORECASE,
+)
 
 # Symptom patterns -> (key, follow_up_question, diagnosis_template)
 SYMPTOM_RULES = [
@@ -230,33 +243,176 @@ def missing_vehicle_info(session) -> list:
     return missing
 
 
-def build_follow_up(session, user_text: str, history_count: int) -> dict:
+def is_clarifying_answer(text: str) -> bool:
+    return bool(CLARIFY_REPLY_PATTERN.match(text.strip()))
+
+
+def is_human_request(text: str) -> bool:
+    return bool(HUMAN_REQUEST_PATTERN.search(text.strip()))
+
+
+def _brake_follow_up(text: str) -> str:
+    """Ask 1 targeted brake question without repeating what the user already stated."""
+    t = text.lower()
+    has_noise = any(w in t for w in ("grind", "squeal", "screech", "noise", "sound"))
+    has_pedal = any(w in t for w in ("soft", "spongy", "sink", "pedal", "floor"))
+    has_vibe = any(w in t for w in ("vibrat", "shake", "shudder"))
+    has_light = any(w in t for w in ("abs", "warning", "light", "dash"))
+
+    if has_noise and not (has_pedal or has_vibe or has_light):
+        return "Is the brake pedal feeling soft or spongy, vibrating, or is the ABS/brake warning light on?"
+    if has_pedal and not (has_noise or has_vibe or has_light):
+        return "Are you also hearing a grinding/squealing noise, feeling vibration, or seeing the ABS/brake light on?"
+    if has_light and not (has_noise or has_pedal or has_vibe):
+        return "Is the brake pedal feeling soft or spongy, or are you hearing grinding noise or vibration when braking?"
+    if has_vibe and not (has_noise or has_pedal or has_light):
+        return "Is there also a grinding/squealing noise, a soft pedal, or the ABS/brake warning light on?"
+    return "Is the brake pedal feeling soft or spongy, vibrating, or is the ABS/brake warning light on?"
+
+
+def _rule_verdict(rule: dict) -> str:
+    """Concise Turn-2 Drive / Don't Drive verdict for a matched symptom rule."""
+    diag = rule["diagnosis"]
+    key = rule["key"]
+    if key == "brakes":
+        return (
+            "Do not drive — likely worn brake pads/rotors or a hydraulic/ABS issue. "
+            "Stop safely and book a mechanic or tow."
+        )
+    if key == "overheating":
+        return (
+            "Do not drive — overheating can seize the engine within minutes. "
+            "Switch off the engine, keep the bonnet closed, and request towing."
+        )
+    if key == "flat_tyre":
+        return (
+            "Do not drive on a flat tyre — it can damage the rim and is unsafe. "
+            "Park safely with hazards on and request tyre assistance."
+        )
+    if key == "airbag_warning":
+        return (
+            "Drive cautiously only to a safe stop — airbags may not deploy in a crash. "
+            "Book an SRS/airbag inspection."
+        )
+    if diag.get("urgency") == "critical":
+        return f"Do not drive — {diag['summary']}"
+    return f"{diag['summary']} {diag.get('drive_guidance', '')}".strip()
+
+
+def _count_consecutive_rejects(prior_messages: list[dict]) -> int:
+    count = 0
+    for msg in reversed(prior_messages):
+        if msg.get("role") != "assistant":
+            continue
+        content = str(msg.get("content") or "").lower()
+        if "i can only help with car" in content:
+            count += 1
+        else:
+            break
+    return count
+
+
+def build_follow_up(
+    session,
+    user_text: str,
+    history_count: int,
+    *,
+    prior_messages: Optional[list[dict]] = None,
+) -> dict:
     """Decide next assistant action deterministically.
 
     Returns dict with keys: action (follow_up|ready|greet|reject), reply, needs_info.
+    When ``prior_messages`` is supplied and the previous assistant turn asked a
+    clarifying question, short answers like ``all``, ``yes``, ``no``, ``both``,
+    or ``none`` bypass the off-topic filter and advance straight to a verdict.
     """
     text = user_text.strip()
+    prior = prior_messages or []
+    last_assistant = next(
+        (str(m.get("content") or "") for m in reversed(prior) if m.get("role") == "assistant"),
+        "",
+    )
+    asked_clarifying_question = "?" in last_assistant
+    prior_user_text = " ".join(
+        str(m.get("content") or "") for m in prior if m.get("role") == "user"
+    ).strip()
+    consecutive_rejects = _count_consecutive_rejects(prior)
+
     if not text:
         return {"action": "follow_up", "reply": "Please describe your car problem in a few words (e.g. 'car won't start, clicking sound').", "needs_info": ["symptom"]}
+
+    # Turn-2 clarifying reply: bypass off-topic filter and give a direct verdict.
+    if asked_clarifying_question and (is_clarifying_answer(text) or len(text.split()) <= 4):
+        combined = f"{prior_user_text} {text}".strip()
+        prior_rule = find_rule(combined)
+        if prior_rule:
+            is_crit = prior_rule["diagnosis"].get("urgency") == "critical" or is_unsafe(combined)
+            return {
+                "action": "ready",
+                "reply": _rule_verdict(prior_rule),
+                "needs_info": [],
+                "rule": prior_rule["key"],
+                "escalation": True,
+                "unsafe": is_crit,
+            }
+        if looks_car_related(combined) and is_clarifying_answer(text):
+            return {
+                "action": "ready",
+                "reply": "Thanks — I have enough detail for a preliminary diagnosis. Tap 'Get diagnosis' below, or book a mechanic if the issue feels unsafe.",
+                "needs_info": [],
+                "escalation": True,
+                "unsafe": is_unsafe(combined),
+            }
+
     if SHORT_GENERIC.match(text) or is_greeting(text):
         return {
             "action": "greet",
-            "reply": "Namaste! I'm IM Buddy, your car assistant. Tell me your car model and what's wrong (sound, light, smell, or situation) and I'll guide you. For emergencies call +91 6392077642.",
+            "reply": "Namaste! I'm IM Buddy, your car assistant. Tell me your car model and what's wrong (sound, light, smell, or situation) and I'll guide you.",
             "needs_info": ["vehicle", "symptom"],
         }
-    if not looks_car_related(text):
+
+    if is_human_request(text):
         return {
             "action": "reject",
-            "reply": "I can only help with car/mechanical questions (breakdown, noise, warning lights, battery, tyre, towing, fuel, keys). Please describe your car issue, or call +91 6392077642 for roadside help.",
+            "reply": "If you'd like to speak directly with our team, call +91 6392077642 or tap WhatsApp / Book Mechanic.",
+            "needs_info": [],
+            "escalation": True,
+        }
+
+    if not looks_car_related(text):
+        if consecutive_rejects >= 1:
+            return {
+                "action": "reject",
+                "reply": "I can only help with car/mechanical issues (breakdown, noise, warning lights, brakes, battery, tyre, towing, fuel, keys). Please describe your car issue, or call +91 6392077642 for roadside help.",
+                "needs_info": [],
+                "escalation": True,
+            }
+        return {
+            "action": "reject",
+            "reply": "I can only help with car/mechanical questions (breakdown, noise, warning lights, brakes, battery, tyre, towing, fuel, keys). Tell me what's happening with your car.",
             "needs_info": [],
         }
+
     rule = find_rule(text)
     if rule:
-        return {"action": "follow_up", "reply": rule["follow_up"], "needs_info": rule["needs"], "rule": rule["key"]}
+        follow_up_text = _brake_follow_up(text) if rule["key"] == "brakes" else rule["follow_up"]
+        return {
+            "action": "follow_up",
+            "reply": follow_up_text,
+            "needs_info": rule["needs"],
+            "rule": rule["key"],
+            "unsafe": is_unsafe(text),
+        }
+
     # Generic car-related but vague: ask for specifics deterministically.
     if len(text.split()) < 5 or history_count < 2:
         q = "Thanks — to help, please share: (1) car make/model/year, (2) what happens and when (sound/light/smell), (3) where you are parked (safe?)."
         if not session.vehicle_make and not session.vehicle_model:
             return {"action": "follow_up", "reply": q, "needs_info": ["vehicle", "symptom_detail", "location"]}
         return {"action": "follow_up", "reply": "Can you add a bit more detail — when does it happen (starting, driving, braking, idle), and is any warning light on?", "needs_info": ["symptom_detail"]}
-    return {"action": "ready", "reply": "Thanks, I have enough to prepare a preliminary diagnosis. You can tap 'Get diagnosis' or add more detail.", "needs_info": []}
+    return {
+        "action": "ready",
+        "reply": "Thanks, I have enough to prepare a preliminary diagnosis. You can tap 'Get diagnosis' or add more detail.",
+        "needs_info": [],
+        "escalation": True,
+    }

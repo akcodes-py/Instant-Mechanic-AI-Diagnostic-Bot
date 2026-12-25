@@ -37,7 +37,7 @@ _file_path: str = ""
 def _secret_values() -> tuple[str, ...]:
     """Values that must never appear in an audit line."""
     values: list[str] = []
-    for name in ("GROQ_API_KEY",):
+    for name in ("FOUNDRY_API_KEY",):
         value = str(getattr(settings, name, "") or "")
         if len(value) >= 8:
             values.append(value)

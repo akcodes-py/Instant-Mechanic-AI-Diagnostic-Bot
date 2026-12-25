@@ -1,40 +1,38 @@
-"""Optional DistilBERT/DeBERTa symptom classifier.
+"""Remote DeBERTa symptom classifier via the Hugging Face Inference API.
 
-Model loading is lazy and every failure returns an empty, safe result. The app
-must keep working when transformers is missing or no model path is configured.
+The fine-tuned DeBERTa model is trained on Kaggle and hosted on Hugging
+Face; this app only calls it over HTTPS (no local training/inference).
+Until HF_API_TOKEN + HF_NLP_MODEL_ID are configured, every call returns an
+empty, safe result and deterministic/Groq paths stay in charge.
 """
 import logging
-from pathlib import Path
+
+import httpx
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Order must match the fine-tuned model's LABEL_N indices (dataset labels).
 FAULT_LABELS = [
     "battery_electrical",
     "engine_overheating",
     "brake_system",
     "tyre_puncture",
     "fuel_system",
-    "steering_suspension",
     "transmission_clutch",
-    "cooling_system",
-    "exhaust_emission",
-    "ignition_starter",
-    "key_lock_access",
-    "noise_vibration",
+    "engine_misfire",
+    "oil_problem",
+    "ac_cooling",
+    "lights_wiring",
 ]
 
 SERVICE_BY_FAULT = {
     "battery_electrical": "battery_jumpstart",
     "tyre_puncture": "flat_tyre",
     "fuel_system": "fuel_delivery",
-    "key_lock_access": "key_lockout",
     "engine_overheating": "towing",
 }
-
-_classifier = None
-_failed_path: str | None = None
 
 
 def _fallback() -> dict:
@@ -46,56 +44,18 @@ def _fallback() -> dict:
     }
 
 
-def _model_path() -> str:
-    return (settings.NLP_MODEL_PATH or "").strip()
+def _model_id() -> str:
+    return (settings.HF_NLP_MODEL_ID or "").strip()
 
 
 def is_available() -> bool:
-    path = _model_path()
-    if not path:
-        return False
-    try:
-        candidate = Path(path)
-        if candidate.is_file():
-            return candidate.stat().st_size > 0
-        if candidate.is_dir():
-            return any(candidate.iterdir())
-        return False
-    except OSError:
-        return False
+    """True only when a HF token and DeBERTa model id are configured."""
+    return bool((settings.HF_API_TOKEN or "").strip() and _model_id())
 
 
 def load_classifier():
-    """Lazy-load the text-classification pipeline, or return None."""
-    global _classifier, _failed_path
-    path = _model_path()
-    if _classifier is not None:
-        return _classifier
-    if path == _failed_path:
-        return None
-    # The configured path wins. The public classify function never downloads a
-    # fallback when no model path is configured (ML stays off by default).
-    model_ref = path or "distilbert-base-uncased"
-    if path and not is_available():
-        _failed_path = path
-        return None
-    try:
-        from transformers import pipeline
-
-        _classifier = pipeline(
-            "text-classification",
-            model=model_ref,
-            tokenizer=model_ref,
-            top_k=None,
-            truncation=True,
-            max_length=512,
-        )
-        _failed_path = None
-    except Exception as exc:  # pragma: no cover - depends on optional lib/model
-        _failed_path = path or model_ref
-        _classifier = None
-        logger.warning("NLP model unavailable: %s", type(exc).__name__)
-    return _classifier
+    """Return a sentinel when remote classification is configured, else None."""
+    return True if is_available() else None
 
 
 def _normalize_label(label: str) -> str:
@@ -108,46 +68,52 @@ def _normalize_label(label: str) -> str:
 
 
 def classify_symptoms(text: str, top_k: int = 3) -> dict:
-    """Classify symptom text; return a safe fallback on any failure."""
+    """Classify symptom text via the remote DeBERTa model; safe fallback."""
     if not is_available():
         return _fallback()
-    classifier = load_classifier()
-    if classifier is None:
-        return _fallback()
+
+    url = f"{settings.HF_API_BASE.rstrip('/')}/{_model_id()}"
+    headers = {"Authorization": f"Bearer {settings.HF_API_TOKEN.strip()}"}
     try:
-        raw = classifier(
-            (text or "")[:512],
-            top_k=top_k,
-            truncation=True,
-            max_length=512,
+        response = httpx.post(
+            url,
+            headers=headers,
+            json={"inputs": (text or "")[:512]},
+            timeout=settings.HF_TIMEOUT_S,
         )
-        if isinstance(raw, dict):
-            raw = [raw]
-        if raw and isinstance(raw[0], list):
-            raw = raw[0]
-        predictions = []
-        for item in raw or []:
-            if not isinstance(item, dict):
-                continue
-            predictions.append(
-                {
-                    "label": _normalize_label(str(item.get("label", ""))),
-                    "score": float(item.get("score", 0.0)),
-                }
-            )
-        predictions.sort(key=lambda item: item["score"], reverse=True)
-        predictions = predictions[:top_k]
-        if not predictions:
+        if response.status_code != 200:
+            logger.warning("NLP inference failed: HTTP %s", response.status_code)
             return _fallback()
-        return {
-            "predictions": predictions,
-            "top_label": predictions[0]["label"],
-            "confidence": predictions[0]["score"],
-            "analyzed": True,
-        }
-    except Exception as exc:  # pragma: no cover - depends on optional model/lib
+        raw = response.json()
+    except Exception as exc:
         logger.warning("NLP inference failed: %s", type(exc).__name__)
         return _fallback()
+
+    if isinstance(raw, dict):
+        raw = [raw]
+    if raw and isinstance(raw[0], list):
+        raw = raw[0]
+    predictions = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            score = float(item.get("score", 0.0))
+        except (TypeError, ValueError):
+            continue
+        predictions.append(
+            {"label": _normalize_label(str(item.get("label", ""))), "score": score}
+        )
+    predictions.sort(key=lambda item: item["score"], reverse=True)
+    predictions = predictions[:top_k]
+    if not predictions:
+        return _fallback()
+    return {
+        "predictions": predictions,
+        "top_label": predictions[0]["label"],
+        "confidence": predictions[0]["score"],
+        "analyzed": True,
+    }
 
 
 def map_fault_to_service(fault_label: str) -> str:

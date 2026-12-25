@@ -1,13 +1,11 @@
-"""POST /api/diagnosis/ — rules first, Groq only when needed, safe fallback."""
+"""POST /api/diagnosis/ — rules first, Azure AI Foundry (gpt-4.1-mini) when needed, safe fallback."""
 import logging
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.constants import SERVICE_TYPES, URGENCY_LEVELS
 from app.database import get_db
 from app.models import ChatMessage, Diagnosis
@@ -20,14 +18,6 @@ from app.security.output_safety import (
     hazards_from_text,
 )
 from app.services import ai_service
-from app.services.calibration import (
-    ConformalPredictor,
-    TemperatureScaler,
-    load_calibration_params,
-    route_prediction,
-)
-from app.services.nlp_service import classify_symptoms, map_fault_to_service
-from app.services.nlp_service import is_available as nlp_available
 from app.services.session_store import (
     get_session,
     history_text,
@@ -54,127 +44,6 @@ def _substantive(text: str) -> bool:
     if is_greeting(value) or SHORT_GENERIC.match(value):
         return False
     return looks_car_related(value)
-
-
-def _ml_diagnosis(ml_result: dict, history: str) -> dict | None:
-    """Turn an optional NLP classification into a conservative diagnosis dict."""
-    top_label = str(ml_result.get("top_label") or "").strip()
-    if not top_label:
-        return None
-    predictions = ml_result.get("predictions") or []
-    labels = [
-        str(item.get("label", "")).replace("_", " ").strip()
-        for item in predictions
-        if str(item.get("label", "")).strip()
-    ]
-    urgency = (
-        "high" if top_label in ("engine_overheating", "brake_system") else "medium"
-    )
-    readable = top_label.replace("_", " ")
-    return {
-        "summary": (
-            f"ML-assisted symptom match: {readable}. An in-person inspection is "
-            "required to confirm."
-        ),
-        "possible_causes": labels or [readable],
-        "supporting_symptoms": [history[:300]],
-        "recommended_service": map_fault_to_service(top_label),
-        "next_steps": [
-            "Note when the symptom occurs (start, idle, driving, braking)",
-            "Check dashboard warning lights and fluid levels if safe",
-            "Book a mechanic inspection or call +91 6392077642 for roadside help",
-        ],
-        "urgency": urgency,
-        "drive_guidance": (
-            "If any red warning light, smoke, or unusual handling appears, stop "
-            "safely and do not continue driving."
-        ),
-        "safety_warning": (
-            "ML-assisted preliminary assessment, not a confirmed mechanical "
-            "inspection."
-        ),
-        "inspection_recommended": True,
-    }
-
-
-def _conformal_result(ml_result: dict) -> dict | None:
-    """Build the MAPIE-style conformal set purely from calibrated scores."""
-    predictions = ml_result.get("predictions") or []
-    labels = [
-        str(item.get("label", "")).strip()
-        for item in predictions
-        if str(item.get("label", "")).strip()
-    ]
-    if not labels:
-        return None
-
-    model_path = (settings.NLP_MODEL_PATH or "").strip()
-    calibration_path = None
-    if model_path:
-        model_location = Path(model_path)
-        calibration_path = (
-            model_location / "calibration.json"
-            if model_location.is_dir()
-            else model_location.parent / "calibration.json"
-        )
-    params = load_calibration_params(calibration_path) if calibration_path else None
-    if params is None:
-        return None
-
-    temperature, q_hat, alpha = params
-    scores = [
-        1.0 - float(item.get("score", 0.0))
-        for item in predictions
-        if str(item.get("label", "")).strip()
-    ]
-    scaled_scores = TemperatureScaler(temperature).scale(scores)
-    predictor = ConformalPredictor(alpha=alpha)
-    predictor.q_hat = q_hat
-    return predictor.predict_set(scaled_scores, labels)
-
-
-def _hitl_diagnosis(history: str) -> dict:
-    """Structured follow-up when conformal prediction is too uncertain."""
-    return {
-        "summary": (
-            "The symptom match is uncertain. Answer a couple of questions before "
-            "a remote assessment is issued."
-        ),
-        "possible_causes": ["Uncertain — inspection required to narrow down"],
-        "supporting_symptoms": [history[:300]],
-        "recommended_service": "inspection",
-        "next_steps": [
-            "Confirm the warning-light colour and when the symptom started",
-            "Share the vehicle make, model, year and fuel type",
-            "Book an in-person inspection or call +91 6392077642",
-        ],
-        "urgency": "medium",
-        "drive_guidance": (
-            "If a red warning light, smoke, or unusual handling appears, stop "
-            "safely and do not continue driving."
-        ),
-        "safety_warning": (
-            "Calibrated prediction was uncertain; no automated diagnosis was issued."
-        ),
-        "inspection_recommended": True,
-    }
-
-
-def _ml_diagnosis_from_calibration(ml_result: dict, history: str) -> dict | None:
-    """Use conformal prediction when calibration exists; otherwise use 0.7 gate."""
-    payload = _ml_diagnosis(ml_result, history)
-    if payload is None:
-        return None
-
-    prediction_set = _conformal_result(ml_result)
-    if prediction_set is None:
-        # No calibration file: only trust a high-confidence ML match.
-        if float(ml_result.get("confidence", 0.0)) > 0.7:
-            return payload
-        return None
-
-    routed, _ = route_prediction(prediction_set, payload, history)
-    return routed
 
 
 @router.post("/diagnosis/")
@@ -228,23 +97,8 @@ async def diagnosis(
     if rule:
         diagnosis_payload = dict(rule["diagnosis"])
         diagnosis_payload["supporting_symptoms"] = [history[:300]]
-    elif settings.ENABLE_ML_INFERENCE and nlp_available():
-        # 2) Optional ML classifier, only when enabled and a model exists.
-        try:
-            ml_result = await run_in_threadpool(classify_symptoms, history[:512])
-            prediction_set = _conformal_result(ml_result)
-            diagnosis_payload = _ml_diagnosis_from_calibration(ml_result, history)
-            if (
-                diagnosis_payload is None
-                and prediction_set is not None
-                and int(prediction_set.get("set_size", 0)) > 2
-            ):
-                # Wide MAPIE set: deterministic HITL questions, zero LLM tokens.
-                diagnosis_payload = _hitl_diagnosis(history)
-        except Exception:
-            logger.warning("ML diagnosis failed; using fallback", exc_info=False)
 
-    # 3) Groq for nuanced cases only, and as the safe fallback when ML is unsure.
+    # 2) Azure AI Foundry (gpt-4.1-mini) for nuanced cases without a rule match.
     if diagnosis_payload is None and ai_service.is_configured():
         try:
             diagnosis_payload = await run_in_threadpool(
@@ -260,10 +114,10 @@ async def diagnosis(
                 return error_response(503 if exc.kind == "rate_limit" else 504, str(exc))
             else:
                 # Provider/invalid response: fall back to safe generic diagnosis.
-                logger.warning("Groq diagnosis fallback: %s", exc.kind)
+                logger.warning("AI diagnosis fallback: %s", exc.kind)
         except Exception:
             # Never leak provider internals; fall back safely.
-            logger.warning("Groq diagnosis unexpected error; using fallback", exc_info=False)
+            logger.warning("AI diagnosis unexpected error; using fallback", exc_info=False)
 
     if diagnosis_payload is None:
         # Safe generic deterministic fallback (always available, no AI).

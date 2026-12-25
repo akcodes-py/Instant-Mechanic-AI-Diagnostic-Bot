@@ -28,15 +28,28 @@ class Settings(BaseSettings):
     CORS_ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     CORS_ALLOW_ALL: bool = False
 
-    GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
-    GROQ_TIMEOUT_S: float = 20.0
+    # Azure AI Foundry / OpenAI (gpt-4.1-mini over HTTPS via httpx).
+    # Supports both Foundry OpenAI-compatible v1 endpoints
+    # (https://<res>.services.ai.azure.com/openai/v1) and classic Azure OpenAI
+    # deployment URLs (https://<res>.openai.azure.com/openai/deployments/<name>).
+    FOUNDRY_API_KEY: str = ""
+    FOUNDRY_ENDPOINT: str = ""
+    FOUNDRY_MODEL: str = "gpt-4.1-mini"
+    FOUNDRY_API_VERSION: str = "2025-01-01-preview"
+    FOUNDRY_TIMEOUT_S: float = 20.0
 
-    # AI provider: "groq" (default), "bedrock" (Converse API), "bedrock-agent"
-    # (Bedrock Agent + Lambda tools), or "local-agent" (Groq tool-calling loop
-    # over the same dispatch tools — hands-on demo without AWS).
+    # Hugging Face Inference API (remote vision model fallback only).
+    # Empty token/model = unavailable, local ONNX or deterministic fallback stays in charge.
+    HF_API_TOKEN: str = ""
+    HF_VISION_MODEL_ID: str = ""
+    HF_TIMEOUT_S: float = 30.0
+    HF_API_BASE: str = "https://router.huggingface.co/hf-inference/models"
+
+    # AI provider: "foundry" (default, Azure AI Foundry gpt-4.1-mini),
+    # "bedrock" (Converse API), "bedrock-agent" (Bedrock Agent + Lambda tools),
+    # or "local-agent" (Foundry tool-calling loop over the dispatch tools).
     # Bedrock uses IAM credentials, no key.
-    AI_PROVIDER: str = "groq"
+    AI_PROVIDER: str = "foundry"
     BEDROCK_MODEL_ID: str = "apac.amazon.nova-lite-v1:0"
     BEDROCK_AGENT_ID: str = ""
     BEDROCK_AGENT_ALIAS_ID: str = "TSTALIASID"
@@ -57,8 +70,12 @@ class Settings(BaseSettings):
     # Optional JSON-lines sink for structured security events (empty = stdout).
     SECURITY_AUDIT_LOG: str = ""
 
-    # ML model paths (empty = unavailable, deterministic fallback)
+    # Local ONNX vision model hosted in-container (exported from the
+    # fine-tuned YOLO11 .pt). Empty = use the HF remote fallback only.
+    # VISION_MODEL_SHA256 optionally pins the expected SHA-256 hex digest of
+    # the ONNX file so tampered weights are refused before loading.
     VISION_MODEL_PATH: str = ""
+    VISION_MODEL_SHA256: str = ""
     VISION_CONF: float = 0.25
     VISION_IMGSZ: int = 960
     NLP_MODEL_PATH: str = ""

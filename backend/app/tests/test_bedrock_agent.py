@@ -150,20 +150,10 @@ def test_agent_action_unknown_function_and_status(monkeypatch):
     assert body["status"] == "OFFERED"
 
 
-# --- local-agent (Groq tool-calling) ----------------------------------------
-
-def _tool_call(call_id, name, args):
-    from types import SimpleNamespace
-
-    return SimpleNamespace(
-        id=call_id,
-        function=SimpleNamespace(name=name, arguments=json.dumps(args)),
-    )
+# --- local-agent (Foundry tool-calling) -------------------------------------
 
 
 def test_local_agent_calls_request_mechanic_tool(monkeypatch):
-    from types import SimpleNamespace
-
     from app.dispatch.runtime import get_service, reset_service
 
     reset_service()
@@ -175,23 +165,34 @@ def test_local_agent_calls_request_mechanic_tool(monkeypatch):
 
     calls = []
 
-    class FakeCompletions:
-        def create(self, **kwargs):
-            calls.append(kwargs)
-            if len(calls) == 1:
-                msg = SimpleNamespace(content=None, tool_calls=[
-                    _tool_call("c1", "request_mechanic", {"skill": "flat_tyre"})
-                ])
-            else:
-                msg = SimpleNamespace(content="A mechanic has been offered your job.", tool_calls=None)
-            return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+    def fake_completions(messages, *, max_tokens=400, temperature=0.4, tools=None, tool_choice=None):
+        calls.append({"messages": list(messages), "tools": tools, "tool_choice": tool_choice})
+        if len(calls) == 1:
+            return {
+                "choices": [{
+                    "message": {
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "c1",
+                            "type": "function",
+                            "function": {
+                                "name": "request_mechanic",
+                                "arguments": json.dumps({"skill": "flat_tyre"}),
+                            },
+                        }],
+                    }
+                }]
+            }
+        return {
+            "choices": [{
+                "message": {"content": "A mechanic has been offered your job.", "tool_calls": None}
+            }]
+        }
 
-    fake_client = SimpleNamespace(
-        chat=SimpleNamespace(completions=FakeCompletions())
-    )
     monkeypatch.setattr(settings, "AI_PROVIDER", "local-agent")
-    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
-    monkeypatch.setattr(ai_service, "_client", lambda: fake_client)
+    monkeypatch.setattr(settings, "FOUNDRY_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "FOUNDRY_ENDPOINT", "https://myres.services.ai.azure.com/openai/v1")
+    monkeypatch.setattr(ai_service, "_foundry_chat_completions", fake_completions)
 
     reply = ai_service.groq_chat(
         [{"role": "user", "content": "I need a mechanic, flat tyre near Sector 75"}],
@@ -215,7 +216,8 @@ async def test_chat_mechanic_intent_uses_local_agent(client, monkeypatch):
     from unittest.mock import patch
 
     monkeypatch.setattr(settings, "AI_PROVIDER", "local-agent")
-    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "FOUNDRY_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "FOUNDRY_ENDPOINT", "https://myres.services.ai.azure.com/openai/v1")
     with patch.object(ai_service, "groq_chat", return_value="Mechanic requested.") as mocked:
         r = await client.post("/api/chat/", json={
             "message": "I need a mechanic for my flat tyre near Sector 75",

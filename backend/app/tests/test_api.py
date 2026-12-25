@@ -600,63 +600,44 @@ async def test_upload_airbag_detection_stays_rule_based(
 
 
 @pytest.mark.asyncio
-async def test_diagnosis_ml_branch_when_enabled(client, monkeypatch):
-    monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", True)
-    monkeypatch.setattr("app.routes.diagnosis.nlp_available", lambda: True)
-    monkeypatch.setattr(
-        "app.routes.diagnosis.classify_symptoms",
-        lambda text: {
-            "predictions": [
-                {"label": "battery_electrical", "score": 0.91},
-                {"label": "ignition_starter", "score": 0.05},
-            ],
-            "top_label": "battery_electrical",
-            "confidence": 0.91,
-            "analyzed": True,
-        },
-    )
-    response = await post(
+async def test_brake_turn2_short_answer_bypasses_reject_and_escalates(client):
+    turn1 = await post(client, "/api/chat/", {"message": "Brake grinding noise"})
+    assert turn1.status_code == 200
+    t1 = turn1.json()
+    assert t1["action"] == "follow_up"
+    assert "grinding" not in t1["reply"].lower()
+    assert "soft" in t1["reply"].lower() or "abs" in t1["reply"].lower()
+
+    turn2 = await post(
         client,
         "/api/chat/",
-        {"message": "dashboard warning light flickers while idling"},
+        {"session_id": t1["session_id"], "message": "all"},
     )
-    session_id = response.json()["session_id"]
-    diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
-    assert diagnosis.status_code == 201
-    assert diagnosis.json()["recommended_service"] == "battery_jumpstart"
-    assert diagnosis.json()["ai_used"] is False
-    assert "ML-assisted" in diagnosis.json()["summary"]
+    assert turn2.status_code == 200
+    t2 = turn2.json()
+    assert t2["action"] == "ready"
+    assert t2["escalation"] is True
+    assert t2["unsafe"] is True
+    assert "do not drive" in t2["reply"].lower()
 
 
 @pytest.mark.asyncio
-async def test_diagnosis_ml_calibration_routing(client, monkeypatch, tmp_path):
-    model_path = tmp_path / "model.bin"
-    model_path.write_bytes(b"test")
-    (tmp_path / "calibration.json").write_text(
-        json.dumps({"temperature": 1.0, "q_hat": 0.5, "alpha": 0.05})
-    )
-    monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", True)
-    monkeypatch.setattr(settings, "NLP_MODEL_PATH", str(model_path))
-    monkeypatch.setattr("app.routes.diagnosis.nlp_available", lambda: True)
-    monkeypatch.setattr(
-        "app.routes.diagnosis.classify_symptoms",
-        lambda text: {
-            "predictions": [
-                {"label": "battery_electrical", "score": 0.95},
-                {"label": "ignition_starter", "score": 0.40},
-            ],
-            "top_label": "battery_electrical",
-            "confidence": 0.95,
-            "analyzed": True,
-        },
-    )
-    response = await post(
+async def test_offtopic_shows_phone_only_after_second_consecutive_reject(client):
+    r1 = await post(client, "/api/chat/", {"message": "what is the weather today"})
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert b1["action"] == "reject"
+    assert "6392077642" not in b1["reply"]
+    assert b1.get("escalation") is False
+
+    r2 = await post(
         client,
         "/api/chat/",
-        {"message": "dashboard warning light flickers while idling"},
+        {"session_id": b1["session_id"], "message": "tell me another joke"},
     )
-    session_id = response.json()["session_id"]
-    diagnosis = await post(client, "/api/diagnosis/", {"session_id": session_id})
-    assert diagnosis.status_code == 201
-    assert diagnosis.json()["recommended_service"] == "battery_jumpstart"
-    assert diagnosis.json()["ai_used"] is False
+    assert r2.status_code == 200
+    b2 = r2.json()
+    assert b2["action"] == "reject"
+    assert "6392077642" in b2["reply"]
+    assert b2["escalation"] is True
+

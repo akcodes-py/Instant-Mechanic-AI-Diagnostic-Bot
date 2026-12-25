@@ -13,14 +13,17 @@ TEST_DB = TEST_ROOT / "test.db"
 # These must be set before the application/settings modules are imported.
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB.as_posix()}"
 os.environ["MEDIA_ROOT"] = str(TEST_ROOT / "media")
-os.environ["GROQ_API_KEY"] = ""
+os.environ["AI_PROVIDER"] = "foundry"
+os.environ["FOUNDRY_API_KEY"] = ""
+os.environ["FOUNDRY_ENDPOINT"] = ""
+os.environ["FOUNDRY_MODEL"] = "gpt-4.1-mini"
 os.environ["CHAT_RATELIMIT_PER_MIN"] = "1000"
 # Keep the slowapi layer from throttling the shared suite; the dedicated
 # hardening tests configure their own low limit.
 os.environ["API_RATE_LIMIT_PER_MIN"] = "1000"
 os.environ["ENABLE_ML_INFERENCE"] = "False"
-os.environ["VISION_MODEL_PATH"] = ""
-os.environ["NLP_MODEL_PATH"] = ""
+os.environ["HF_API_TOKEN"] = ""
+os.environ["HF_VISION_MODEL_ID"] = ""
 
 from app import models  # noqa: E402,F401  (register tables)
 from app.database import Base, SessionLocal, engine  # noqa: E402

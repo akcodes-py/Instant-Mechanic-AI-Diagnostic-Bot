@@ -89,48 +89,6 @@ async def test_pii_is_scrubbed_from_log_records():
     assert "9876543210" not in str(record.msg)
 
 
-@pytest.mark.asyncio
-async def test_wide_conformal_set_returns_hitl_without_llm(client, tmp_path, monkeypatch):
-    import json
-
-    model_path = tmp_path / "model.bin"
-    model_path.write_bytes(b"test")
-    (tmp_path / "calibration.json").write_text(
-        json.dumps({"temperature": 1.0, "q_hat": 0.5, "alpha": 0.05})
-    )
-    monkeypatch.setattr(settings, "ENABLE_ML_INFERENCE", True)
-    monkeypatch.setattr(settings, "NLP_MODEL_PATH", str(model_path))
-    monkeypatch.setattr("app.routes.diagnosis.nlp_available", lambda: True)
-    monkeypatch.setattr(
-        "app.routes.diagnosis.classify_symptoms",
-        lambda text: {
-            "predictions": [
-                {"label": f"fault_{index}", "score": score}
-                for index, score in enumerate((0.9, 0.8, 0.7, 0.6, 0.5))
-            ],
-            "top_label": "fault_0",
-            "confidence": 0.9,
-            "analyzed": True,
-        },
-    )
-    vague = await client.post(
-        "/api/chat/",
-        json={
-            "message": (
-                "My Venue makes a prolonged whining sound from the front "
-                "while accelerating gently uphill"
-            )
-        },
-    )
-    session_id = vague.json()["session_id"]
-    response = await client.post("/api/diagnosis/", json={"session_id": session_id})
-    assert response.status_code == 201
-    body = response.json()
-    assert body["recommended_service"] == "inspection"
-    assert body["ai_used"] is False
-    assert "uncertain" in body["summary"].lower()
-
-
 def test_magic_byte_detection_ignores_extension():
     assert detect_image_format(b"\x89PNG\r\n\x1a\n" + b"x") == "PNG"
     assert detect_image_format(b"\xff\xd8\xff\xe0" + b"x") == "JPEG"

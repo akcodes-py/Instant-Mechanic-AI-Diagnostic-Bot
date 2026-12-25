@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CONTACT, HistoryData, Job, api, Diagnosis } from '../api';
 
-interface Msg { role: 'user' | 'assistant'; content: string; ai?: boolean }
+interface Msg { role: 'user' | 'assistant'; content: string; ai?: boolean; escalation?: boolean; unsafe?: boolean }
 
 const URGENCY_STYLE: Record<string, string> = {
   low: 'bg-emerald-400/15 text-emerald-300 border-emerald-400/40',
@@ -13,6 +13,27 @@ const URGENCY_STYLE: Record<string, string> = {
 const JOB_SKILLS = ['battery_jumpstart', 'flat_tyre', 'towing', 'fuel_delivery', 'key_lockout', 'general_repair', 'inspection'];
 const TERMINAL_JOB = ['ACCEPTED', 'NO_MECHANIC_FOUND', 'CANCELLED', 'COMPLETED'];
 const DEMO_POS = { lat: 28.4595, lng: 77.0266 }; // Sector 75, Gurugram (demo)
+
+function getQuickReplies(text: string): string[] {
+  const t = text.toLowerCase();
+  if (!t.includes('?')) return [];
+  if ((t.includes('soft') || t.includes('spongy')) && t.includes('abs')) {
+    return ['Soft pedal', 'Vibration', 'ABS light', 'All of these'];
+  }
+  if (t.includes('rapid clicking') || t.includes('complete silence')) {
+    return ['Rapid clicking', 'Single click', 'Complete silence', 'Lights are off'];
+  }
+  if (t.includes('steam') || t.includes('red zone')) {
+    return ['Steam from bonnet', 'Gauge in red', 'Coolant smell', 'All of these'];
+  }
+  if (t.includes('completely flat') || t.includes('spare tyre')) {
+    return ['Completely flat', 'Slow leak', 'Have a spare', 'No spare'];
+  }
+  if (t.includes('at idle') && t.includes('turning')) {
+    return ['At idle', 'Accelerating', 'Braking', 'Turning'];
+  }
+  return [];
+}
 
 function getPosition(): Promise<{ lat: number; lng: number; demo: boolean }> {
   return new Promise((resolve) => {
@@ -60,7 +81,16 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
   const [jobBusy, setJobBusy] = useState(false);
   const [jobDemoPos, setJobDemoPos] = useState(false);
   const [lookupId, setLookupId] = useState('');
+  const [showLookup, setShowLookup] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState(true);
   const boxRef = useRef<HTMLDivElement>(null);
+
+  const hasVehicle = Boolean(
+    vehicle.vehicle_make.trim() || vehicle.vehicle_model.trim() || vehicle.vehicle_year.trim(),
+  );
+  const vehicleSummary = [vehicle.vehicle_year.trim(), vehicle.vehicle_make.trim(), vehicle.vehicle_model.trim()]
+    .filter(Boolean)
+    .join(' ');
 
   useEffect(() => {
     if (open) {
@@ -99,13 +129,23 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
     setError(''); setSuccess('');
     setMsgs((m) => [...m, { role: 'user', content: message }]);
     setInput('');
+    if (hasVehicle) setEditingVehicle(false);
     setLoading(true);
     try {
       const r = await api.chat(session, message, vehicle);
       setSession(r.session_id);
       try { localStorage.setItem('im-session', r.session_id); } catch { /* noop */ }
-      setMsgs((m) => [...m, { role: 'assistant', content: r.reply, ai: r.ai_used }]);
-      if (r.action === 'ready') setSuccess('I have enough detail · tap “Get diagnosis” when ready.');
+      setMsgs((m) => [
+        ...m,
+        {
+          role: 'assistant',
+          content: r.reply,
+          ai: r.ai_used,
+          escalation: Boolean(r.escalation || r.unsafe || r.action === 'ready'),
+          unsafe: Boolean(r.unsafe),
+        },
+      ]);
+      if (r.action === 'ready') setSuccess('I have enough detail · book a mechanic below or tap “Get diagnosis”.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong. Call +91 6392077642 for urgent help.');
     } finally { setLoading(false); }
@@ -197,19 +237,47 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
         </div>
 
         <div className="grid grid-cols-2 gap-1 border-b border-white/10 bg-black/60 p-2 text-center text-xs font-bold sm:grid-cols-4">
-          <a href={CONTACT.phoneHref} className="rounded-lg bg-amber-400 px-2 py-2 text-black">📞 Call</a>
+          <a href={CONTACT.phoneHref} className="rounded-lg border border-white/15 px-2 py-2 text-white hover:border-amber-400/50">📞 Call</a>
           <a href={CONTACT.whatsapp} target="_blank" rel="noreferrer" className="rounded-lg border border-emerald-400/50 px-2 py-2 text-emerald-300">💬 WhatsApp</a>
           <button onClick={() => setShowBooking(true)} className="rounded-lg border border-white/15 px-2 py-2 text-white">🧰 Book</button>
-          <button onClick={getDiagnosis} className="rounded-lg border border-white/15 px-2 py-2 text-white">🩺 Diagnose</button>
+          <button onClick={getDiagnosis} disabled={diagLoading} className="rounded-lg border border-white/15 px-2 py-2 text-white disabled:opacity-60">{diagLoading ? '…' : '🩺 Diagnose'}</button>
         </div>
 
-        <div className="border-b border-white/10 p-3">
-          <p className="mb-2 text-xs font-bold text-neutral-400">Vehicle (optional but helps · no long form required)</p>
-          <div className="grid grid-cols-3 gap-2">
-            <input aria-label="Vehicle make" value={vehicle.vehicle_make} onChange={(e) => setVehicle({ ...vehicle, vehicle_make: e.target.value })} placeholder="Make (Maruti)" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
-            <input aria-label="Vehicle model" value={vehicle.vehicle_model} onChange={(e) => setVehicle({ ...vehicle, vehicle_model: e.target.value })} placeholder="Model (Swift)" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
-            <input aria-label="Vehicle year" value={vehicle.vehicle_year} onChange={(e) => setVehicle({ ...vehicle, vehicle_year: e.target.value })} placeholder="Year" inputMode="numeric" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
-          </div>
+        <div className="border-b border-white/10 px-3 py-2">
+          {!editingVehicle && hasVehicle ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-bold text-neutral-100">
+                🚗 {vehicleSummary}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingVehicle(true)}
+                className="text-xs font-semibold text-amber-300 hover:underline"
+              >
+                Edit
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-xs font-bold text-neutral-400">Vehicle (optional · helps narrow diagnosis)</p>
+                {hasVehicle && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingVehicle(false)}
+                    className="text-xs font-semibold text-amber-300 hover:underline"
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input aria-label="Vehicle make" value={vehicle.vehicle_make} onChange={(e) => setVehicle({ ...vehicle, vehicle_make: e.target.value })} placeholder="Make (Maruti)" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
+                <input aria-label="Vehicle model" value={vehicle.vehicle_model} onChange={(e) => setVehicle({ ...vehicle, vehicle_model: e.target.value })} placeholder="Model (Swift)" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
+                <input aria-label="Vehicle year" value={vehicle.vehicle_year} onChange={(e) => setVehicle({ ...vehicle, vehicle_year: e.target.value })} placeholder="Year" inputMode="numeric" className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-sm text-white placeholder:text-neutral-500" />
+              </div>
+            </>
+          )}
         </div>
 
         <div ref={boxRef} className="flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite">
@@ -224,12 +292,45 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
               </div>
             </div>
           )}
-          {msgs.map((m, i) => (
-            <div key={i} className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed ${m.role === 'user' ? 'ml-auto bg-amber-400 text-black' : 'bg-white/8 border border-white/10 text-neutral-100'}`}>
-              <p>{m.content}</p>
-              {m.ai && <p className="mt-1 text-[10px] opacity-70">AI-assisted</p>}
-            </div>
-          ))}
+          {msgs.map((m, i) => {
+            const isLast = i === msgs.length - 1;
+            const chips = isLast && m.role === 'assistant' && !m.escalation ? getQuickReplies(m.content) : [];
+            return (
+              <div key={i} className="space-y-2">
+                <div className={`w-fit max-w-[80%] rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${m.role === 'user' ? 'ml-auto bg-amber-400 text-black' : 'bg-white/8 border border-white/10 text-neutral-100'}`}>
+                  <p>{m.content}</p>
+                  {m.ai && <p className="mt-1 text-[10px] opacity-70">AI-assisted</p>}
+                </div>
+                {chips.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5" aria-label="Quick reply options">
+                    {chips.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => send(chip === 'All of these' ? 'all' : chip)}
+                        disabled={loading}
+                        className="rounded-full border border-amber-400/50 bg-amber-400/10 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400/20 disabled:opacity-50"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {m.role === 'assistant' && m.escalation && (
+                  <div className={`max-w-[95%] rounded-2xl border p-3 ${m.unsafe ? 'border-red-500/50 bg-red-500/10' : 'border-amber-400/40 bg-amber-400/5'}`} aria-label="Recommended action">
+                    <p className="text-xs font-extrabold uppercase tracking-wide text-white">
+                      {m.unsafe ? 'Safety alert · Do not drive' : 'Next step · Get help'}
+                    </p>
+                    <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                      <button onClick={() => setShowBooking(true)} className="min-h-11 flex-1 rounded-xl bg-amber-400 px-3 py-2 text-sm font-extrabold text-black">🧰 Book Mechanic</button>
+                      <a href={CONTACT.phoneHref} className="flex min-h-11 flex-1 items-center justify-center rounded-xl border border-amber-400/50 px-3 py-2 text-sm font-bold text-amber-300">📞 Call {CONTACT.phoneDisplay}</a>
+                      <a href={CONTACT.whatsapp} target="_blank" rel="noreferrer" className="flex min-h-11 flex-1 items-center justify-center rounded-xl border border-emerald-400/50 px-3 py-2 text-sm font-bold text-emerald-300">💬 WhatsApp</a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {loading && <p className="text-sm text-neutral-400" aria-label="Loading">IM Buddy is typing…</p>}
           {preview && <img src={preview} alt="Preview of your uploaded image" className="h-24 rounded-lg border border-white/15 object-cover" />}
           {uploadPct !== null && <p className="text-xs text-neutral-300">Uploading… {uploadPct}%</p>}
@@ -305,17 +406,29 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
                 <button type="submit" disabled={loading} className="rounded-xl bg-amber-400 px-4 py-2.5 font-extrabold text-black disabled:opacity-60">{loading ? 'Booking…' : 'Confirm booking'}</button>
                 <button type="button" onClick={() => setShowBooking(false)} className="rounded-xl border border-white/15 px-4 py-2.5 text-white">Cancel</button>
               </div>
+              <div className="mt-4 border-t border-white/10 pt-3">
+                <p className="text-xs font-bold text-neutral-300">Already have a booking?</p>
+                <div className="mt-1 flex gap-2">
+                  <input aria-label="Booking ID" value={lookupId} onChange={(e) => setLookupId(e.target.value)} placeholder="Paste booking ID" className="flex-1 rounded-lg border border-white/10 bg-black px-2 py-2 text-sm text-white" />
+                  <button type="button" onClick={lookup} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold text-white">Find</button>
+                </div>
+              </div>
             </form>
           )}
-          {bookingDone && <p role="status" className="rounded-xl border border-emerald-400/40 bg-emerald-400/10 p-3 text-sm text-emerald-200">{bookingDone}{bookingId && <span className="mt-1 block text-xs">Save this ID to retrieve your booking. Try lookup below.</span>}</p>}
+          {bookingDone && <p role="status" className="rounded-xl border border-emerald-400/40 bg-emerald-400/10 p-3 text-sm text-emerald-200">{bookingDone}{bookingId && <span className="mt-1 block text-xs">Save this ID to retrieve your booking via “Track existing booking”.</span>}</p>}
 
-          <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-            <p className="text-xs font-bold text-neutral-300">Retrieve a booking</p>
-            <div className="mt-1 flex gap-2">
-              <input aria-label="Booking ID" value={lookupId} onChange={(e) => setLookupId(e.target.value)} placeholder="Paste booking ID" className="flex-1 rounded-lg border border-white/10 bg-black px-2 py-2 text-sm text-white" />
-              <button onClick={lookup} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold text-white">Find</button>
+          {showLookup && !showBooking && (
+            <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-neutral-300">Track existing booking</p>
+                <button type="button" onClick={() => setShowLookup(false)} className="text-xs text-neutral-400 hover:text-white">Hide</button>
+              </div>
+              <div className="mt-1 flex gap-2">
+                <input aria-label="Booking ID" value={lookupId} onChange={(e) => setLookupId(e.target.value)} placeholder="Paste booking ID" className="flex-1 rounded-lg border border-white/10 bg-black px-2 py-2 text-sm text-white" />
+                <button type="button" onClick={lookup} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-bold text-white">Find</button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {error && <p role="alert" className="border-t border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-200">{error}</p>}
@@ -325,11 +438,13 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
           <div className="flex items-center gap-2">
             <label htmlFor="file" className="cursor-pointer rounded-lg border border-white/15 px-3 py-2.5 text-sm font-bold text-white" title="Upload image, audio or video">📎</label>
             <input id="file" type="file" className="hidden" accept="image/*,audio/*,video/*" onChange={(e) => onFile(e.target.files?.[0])} />
-            <button onClick={getDiagnosis} disabled={diagLoading} className="rounded-lg border border-white/15 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-60">{diagLoading ? '…' : '🩺'}</button>
             <input aria-label="Type your car problem" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} placeholder="Describe symptoms…" maxLength={2000} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2.5 text-sm text-white placeholder:text-neutral-500" />
             <button onClick={() => send()} disabled={loading} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-extrabold text-black disabled:opacity-60">Send</button>
           </div>
-          <p className="mt-1 text-[11px] text-neutral-500">Images/audio/video attach to your session for the mechanic. Media content is stored, not auto-diagnosed by AI.</p>
+          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-neutral-500">
+            <p>Images/audio/video attach to your session for the mechanic. Media content is stored, not auto-diagnosed by AI.</p>
+            <button type="button" onClick={() => setShowLookup((v) => !v)} className="shrink-0 font-semibold text-neutral-400 underline underline-offset-2 hover:text-amber-300">Track existing booking</button>
+          </div>
         </div>
       </div>
     </div>
