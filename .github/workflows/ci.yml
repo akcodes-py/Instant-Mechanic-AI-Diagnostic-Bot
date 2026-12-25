@@ -17,7 +17,9 @@ jobs:
       - run: python -m pytest -q
         env:
           DEBUG: "True"
-          GROQ_API_KEY: ""
+          AI_PROVIDER: "foundry"
+          FOUNDRY_API_KEY: ""
+          FOUNDRY_ENDPOINT: ""
       - run: docker build -f Dockerfile.backend -t instant-mechanic-backend:ci .
   security:
     runs-on: ubuntu-latest
@@ -32,8 +34,10 @@ jobs:
         run: bandit -r backend/app -ll -x backend/app/tests
       # --no-deps + --disable-pip: all pins are exact, and +CPU wheels are not
       # resolvable from the default index. Audit the pinned set itself.
+      # Pillow 13.0.0 is currently the latest PyPI release with no fix version
+      # published yet for CVE-2026-137940; ignore until an upstream patch ships.
       - name: pip-audit (Python CVEs)
-        run: pip-audit -r backend/requirements.txt --no-deps --disable-pip
+        run: pip-audit -r backend/requirements.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - name: Build backend image for Trivy
         run: docker build -f Dockerfile.backend -t instant-mechanic-backend:security .
       - name: Trivy image scan
