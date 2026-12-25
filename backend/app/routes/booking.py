@@ -1,7 +1,7 @@
 """Booking create/detail endpoints. No AI dependency."""
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Header
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -85,6 +85,7 @@ async def create_booking(
 async def booking_detail(
     id: str,
     session_id: str | None = None,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
     db: AsyncSession = Depends(get_db),
 ):
     booking_uuid = parse_uuid(id)
@@ -95,9 +96,11 @@ async def booking_detail(
     if booking is None:
         return error_response(404, "Booking not found.")
 
-    # Session isolation: if a session_id query is given, it must match.
-    if session_id:
-        session = await get_session(db, session_id)
+    # Session isolation: prefer X-Session-ID header (avoids CWE-598 URL leakage);
+    # ?session_id= remains supported for backward compatibility.
+    effective_session_id = x_session_id or session_id
+    if effective_session_id:
+        session = await get_session(db, effective_session_id)
         if session is None or (booking.session_id and booking.session_id != session.id):
             return error_response(404, "Booking not found for this session.")
 

@@ -222,7 +222,7 @@ Full rationale, threat model and VAPT log: **[SECURITY_ASSESSMENT.md](SECURITY_A
 
 Measured security benchmark (local, deterministic — see `MODEL_CARD.md`): **12.09% estimated token reduction**, **100% injection block rate** on the benchmark payloads, **0.00 pp** English/Hinglish false-positive gap. Vision robustness is honestly `skipped` — no weights are present in this repo.
 
-Supporting artifacts: [Postman collection](docs/instant_mechanic.postman_collection.json) (v2.1, 5 folders / 14 requests; [run report](docs/security_evidence/postman_run_report.json) — 47 assertions, 0 failures), [Burp checklist](docs/BURP_SUITE_CHECKLIST.md), [CI security job log](docs/security_evidence/ci_security_job.log) (Bandit/pip-audit clean; Trivy 0 fixable CRITICAL/HIGH).
+Supporting artifacts: [Postman collection](docs/instant_mechanic.postman_collection.json) (v2.1, 5 folders / 14 requests; [run report](docs/security_evidence/postman_run_report.json) — 47 assertions, 0 failures), [Burp checklist](docs/BURP_SUITE_CHECKLIST.md), [OWASP ZAP v2.17.1 OpenAPI report](docs/security_evidence/zap_report.html) ([JSON](docs/security_evidence/zap_report.json) — 16 URLs scanned, **0 High / 0 Medium / 0 Low / 2 Informational**, incl. `CWE-598` mitigated with `X-Session-ID` header support + `Referrer-Policy: no-referrer`), [CI security job log](docs/security_evidence/ci_security_job.log) (Bandit/pip-audit clean; Trivy 0 fixable CRITICAL/HIGH).
 
 **No fabrication:** uploads are "received, not auto-analyzed" unless a real model returned detections; no invented prices, ETAs, mechanic names, or outcomes. Marketing figures on the site (30,000+ cars, 4.9★, 20-minute SLA) are unverified claims, not measurements.
 
