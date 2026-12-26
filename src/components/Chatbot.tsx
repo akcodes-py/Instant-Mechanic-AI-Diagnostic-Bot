@@ -218,7 +218,7 @@ export default function Chatbot({ open, onClose }: { open: boolean; onClose: () 
     if (!lookupId.trim()) { setError('Enter a booking ID to look up.'); return; }
     setError('');
     try {
-      const b = await api.booking(lookupId.trim());
+      const b = await api.booking(lookupId.trim(), session);
       setBookingDone(`Found booking ${b.id} · ${b.service_type}, ${b.status}, ${b.location}.`);
     } catch {
       setError('Booking not found. Check the ID and try again.');

@@ -1,5 +1,7 @@
 """Async SQLAlchemy engine, session factory, and database initialization."""
+import os
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -31,6 +33,8 @@ if settings.DATABASE_URL.startswith("sqlite"):
     def _set_sqlite_foreign_keys(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA secure_delete=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
         cursor.close()
 
 
@@ -41,8 +45,16 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    """Create tables. Used by the FastAPI lifespan on startup."""
+    """Create tables and tighten SQLite file permissions. Used on startup."""
     from app import models  # noqa: F401  (register all mapped classes)
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+
+    if settings.DATABASE_URL.startswith("sqlite") and os.name != "nt":
+        raw_path = settings.DATABASE_URL.split("///", 1)[-1]
+        if raw_path and raw_path != ":memory:":
+            try:
+                Path(raw_path).chmod(0o600)
+            except OSError:
+                pass

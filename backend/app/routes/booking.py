@@ -97,11 +97,18 @@ async def booking_detail(
         return error_response(404, "Booking not found.")
 
     # Session isolation: prefer X-Session-ID header (avoids CWE-598 URL leakage);
-    # ?session_id= remains supported for backward compatibility.
+    # ?session_id= remains supported for backward compatibility. Bookings tied to
+    # a session cannot be fetched without presenting the matching session ID.
     effective_session_id = x_session_id or session_id
-    if effective_session_id:
+    if booking.session_id:
+        if not effective_session_id:
+            return error_response(404, "Booking not found for this session.")
         session = await get_session(db, effective_session_id)
-        if session is None or (booking.session_id and booking.session_id != session.id):
+        if session is None or booking.session_id != session.id:
+            return error_response(404, "Booking not found for this session.")
+    elif effective_session_id:
+        session = await get_session(db, effective_session_id)
+        if session is None:
             return error_response(404, "Booking not found for this session.")
 
     output = booking_out(booking)

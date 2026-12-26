@@ -170,8 +170,10 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
-  booking(id: string): Promise<Booking> {
-    return req<Booking>(`/api/booking/${id}/`);
+  booking(id: string, session_id?: string | null): Promise<Booking> {
+    const headers: Record<string, string> = {};
+    if (session_id) headers['X-Session-ID'] = session_id;
+    return req<Booking>(`/api/booking/${encodeURIComponent(id)}/`, { headers });
   },
   history(session_id: string): Promise<HistoryData> {
     return req<HistoryData>(`/api/history/${session_id}/`);

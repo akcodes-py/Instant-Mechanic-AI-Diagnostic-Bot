@@ -251,7 +251,12 @@ async def test_booking_creation_and_retrieval(client, db_session):
     assert booking.status_code == 201
     booking_id = booking.json()["id"]
     assert await db_session.get(Booking, booking_id) is not None
-    fetched = await client.get(f"/api/booking/{booking_id}/")
+    # Session-linked bookings must not be readable without matching session ID.
+    assert (await client.get(f"/api/booking/{booking_id}/")).status_code == 404
+    fetched = await client.get(
+        f"/api/booking/{booking_id}/",
+        headers={"X-Session-ID": session_id},
+    )
     assert fetched.status_code == 200
     assert fetched.json()["service_type"] == "fuel_delivery"
 
