@@ -16,7 +16,7 @@
 | **Delivery** | Chat → Turn-2 verdict & inline escalation card → diagnosis → booking flow, plus Phase 3 offer cascade. |
 | **AI Provider** | **Azure AI Foundry (`gpt-4.1-mini`)** via `httpx` (replaces Groq & DeBERTa); Bedrock remains optional. |
 | **Coverage** | Delhi NCR. Gurugram / Sector 75 is the simulator demo zone, not the boundary. |
-| **Automated gates** | **109 pytest passed** (prior full run, 85% coverage) + **45 passed** (latest targeted security/ML run covering Foundry content filters, indirect injection & ONNX SHA-256) · frontend lint/typecheck/build clean (2 pre-existing lint warnings) |
+| **Automated gates** | **112 pytest passed** (prior full run, 85% coverage) + **45 passed** (latest targeted security/ML run covering Foundry content filters, indirect injection & ONNX SHA-256) · frontend lint/typecheck/build clean (2 pre-existing lint warnings) |
 
 ## Contents
 
